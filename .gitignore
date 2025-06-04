@@ -1,0 +1,29 @@
+# Entornos virtuales
+venv/
+.env/
+
+# Archivos temporales Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Archivos de configuración
+*.env
+*.DS_Store
+
+# Jupyter Notebooks checkpoints
+.ipynb_checkpoints/
+
+# Carpetas de VS Code
+.vscode/
+
+# Archivos de log
+*.log
+
+# Archivos de bases de datos temporales
+*.sqlite3
+
+# Paquetes comprimidos
+*.zip
+*.tar.gz
+*.egg-info/
