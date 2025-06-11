@@ -1,58 +1,68 @@
-import os
 import findspark
-from environment.vars import SPARK_HOME,HADOOP_HOME,JAVA_HOME,ACCOUNT,ACC_KEY
+import os
+from environment.vars import JAR_PATH, JAVA_HOME, HADOOP_HOME, SPARK_HOME
+from logs.config import logger
 
-os.environ["JAVA_HOME"] = JAVA_HOME
-os.environ["SPARK_HOME"] = SPARK_HOME
-os.environ["HADOOP_HOME"] = HADOOP_HOME
 
-JAR_PATH = '/opt/drivers/mssql-jdbc-12.10.0.jre11.jar'
+# Inicializacion de variables para el pyspark
+
+os.environ['JAVA_HOME'] = JAVA_HOME
+os.environ['SPARK_HOME'] = SPARK_HOME
+os.environ['HADOOP_HOME'] = HADOOP_HOME
 
 findspark.init(SPARK_HOME)
 
+#No mover estas importaciones
 from pyspark.conf import SparkConf
 from pyspark.sql import SparkSession
-from logs.config import logger
+
+# Ruta absoluta al archivo log4j.properties
+LOG4J_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), 'log4j.properties'))
 
 def init_spark():
     """
-    Initializes the Spark session with the JDBC driver configured.
+    Función que inicializa la sesion de spark 
 
-    Returns:
-        SparkSession: A Spark session configured with the JDBC driver and Azure Blob Storage settings.
+    Returns: Sesion de Spark si se inicializo correctamente, de otra forma devolvera un error
 
-    If an error occurs during initialization, it logs the error and returns None.
     """
     conf = SparkConf() \
-        .setAppName("medisinu") \
-        .set("spark.jars", JAR_PATH) \
-        .set("spark.driver.extraClassPath", JAR_PATH)
+    .setAppName("medisinu") \
+    .set("spark.jars", JAR_PATH) \
+    .set("spark.driver.extraClassPath", JAR_PATH) \
+    .set("spark.executor.extraClassPath", JAR_PATH) \
+    .set("spark.driver.extraJavaOptions", f"-Dlog4j.configuration=file:{LOG4J_PATH} -Djava.library.path={os.path.join(HADOOP_HOME, 'lib', 'native')}") \
+    .set("spark.executor.extraJavaOptions", f"-Dlog4j.configuration=file:{LOG4J_PATH} -Djava.library.path={os.path.join(HADOOP_HOME, 'lib', 'native')}") \
+    .set("spark.driver.extraLibraryPath", os.path.join(HADOOP_HOME, 'lib', 'native')) \
+    .set("spark.executor.extraLibraryPath", os.path.join(HADOOP_HOME, 'lib', 'native')) \
+    .set("spark.sql.adaptive.enabled","true")   # Activacion y desactivacion de Adaptive Query Exception
 
 
     try:
         spark = SparkSession.builder \
-            .appName("medisinu") \
             .config(conf=conf) \
-            .config("spark.jars.packages", 
-                    "org.apache.hadoop:hadoop-azure:3.3.1,com.microsoft.azure:azure-storage:8.6.6") \
-            .config(f"spark.hadoop.fs.azure.account.key.{ACCOUNT}.blob.core.windows.net", ACC_KEY) \
             .getOrCreate()
-
-        logger.info("SparkSession created correctly with the JDBC driver.")
+        
+        logger.info("Se ha creado la conexion de Spark correctamente")
         return spark
+        
     except Exception as e:
-        logger.error(f"An error occurred creating the Spark session: {e}")
-        return None
+        raise Exception(f"Error al crear la sesión de Spark: {e}")
+    
 
-
-
-
-def close_spark(spark_session):
+def cleanup_spark_session(spark_session):
     """
-    Closes the spark session
+    Limpia la sesión de Spark y libera recursos
+
     Args:
-        spark_session (SparkSession): The Spark session to close.
+        spark_session: Sesion de Spark a limpiar    
+
+    Returns: Nada
     """
-    if spark_session is not None:
-        spark_session.stop()
-        logger.info("Session successfully closed")
+    if spark_session:
+        try:
+            spark_session.stop()
+            logger.info("Sesión de Spark cerrada correctamente")
+        except Exception as e:
+            logger.error(f"Error al cerrar la sesión de Spark: {e}")
+
