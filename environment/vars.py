@@ -3,24 +3,34 @@ import os
 
 load_dotenv()
 
-JAVA_HOME = "/usr/lib/jvm/java-11-openjdk-amd64"
-SPARK_HOME = "/opt/spark"
-HADOOP_HOME = "/opt/hadoop"
+# Path del jar de Java
+JAR_PATH = os.getenv("JAR_PATH")
 
+# Path de JDK de Java
+JAVA_HOME = os.getenv("JAVA_HOME")
+
+# Path de Hadoop 
+HADOOP_HOME = os.getenv("HADOOP_HOME")
+
+# Path de Spark
+SPARK_HOME = os.getenv("SPARK_HOME")
+
+# Url de la base de datos
+URL_SQL = os.getenv("URL_DATABASE")
+
+# Url de el blob storage
+BLOB_URL = os.getenv("BLOB_CONN")
+
+# Container blob storage
+CONTAINER = os.getenv("CONTAINER")
+
+# Usuario, contrasena y driver
 PROPERTIES = {
     "user" : os.getenv("DB_USER"),
     "password" : os.getenv("PASSWORD"),
     "driver" : os.getenv("DRIVER")
 }
 
-URL_SQL = os.getenv("URL_DATABASE")
+# Ruta de guardado de los archivos parquets
+PARQUET_PATH = r'C:\Users\adminMedisinu\Desktop\medisinu\Files\\'
 
-DOCKER_PARQUET_PATH = '/app/Files/'
-
-CONTAINER = os.getenv("CONTAINER")
-
-ACC_KEY = os.getenv("ACCESS_KEY")
-
-ACCOUNT = os.getenv("ACCOUNT")
-
-BLOB_PATH = f"wasbs://{CONTAINER}@{ACCOUNT}.blob.core.windows.net/parquet/"
