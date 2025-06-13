@@ -23,4 +23,4 @@ ACC_KEY = os.getenv("ACCESS_KEY")
 
 ACCOUNT = os.getenv("ACCOUNT")
 
-BLOB_PATH = f"wasbs://{CONTAINER}@{ACCOUNT}.blob.core.windows.net/parquet/"
+BLOB_PATH = f"wasbs://{CONTAINER}@{ACCOUNT}.blob.core.windows.net/Gomedisys/"

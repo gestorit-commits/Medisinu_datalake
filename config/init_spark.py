@@ -14,7 +14,7 @@ from pyspark.conf import SparkConf
 from pyspark.sql import SparkSession
 from logs.config import logger
 
-def init_spark():
+def init_spark() -> SparkSession:
     """
     Initializes the Spark session with the JDBC driver configured.
 
@@ -47,7 +47,7 @@ def init_spark():
 
 
 
-def close_spark(spark_session):
+def close_spark(spark_session:SparkSession) -> None:
     """
     Closes the spark session
     Args:

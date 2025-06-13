@@ -1,8 +1,10 @@
+from pyspark.sql import SparkSession
+
 from environment.vars  import PROPERTIES,URL_SQL,DOCKER_PARQUET_PATH,BLOB_PATH
 from logs.config import logger
 
 
-def counter_dispatcher(n_rows):
+def counter_dispatcher(n_rows:int) -> int:
     """
     Determines the number of partitions based on the number of rows in a table.
 
@@ -26,7 +28,7 @@ def counter_dispatcher(n_rows):
         return 8
 
 
-def table_data_extractor(spark_session, table_name):
+def table_data_extractor(spark_session:SparkSession, table_name:str) -> None:
     """
     Extracts data from a specified table in a SQL database using Spark.
     Writes the data to blob storage in Parquet format via WASBS.
