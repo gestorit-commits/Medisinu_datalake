@@ -27,7 +27,9 @@ else:                                       # versiones ≥ 0.20.x
 BASE = Path(r"C:/Users/DautmerJavierContrer/OneDrive - Inovait SAS/Medisinu/Script R - Python - Gomedisys/PYM")
 NT   = BASE / "NOTAS_TECNICAS"
 OUT  = BASE / "Salidas Por parte"
+REGLAS  = BASE / "REGLAS"
 OUT.mkdir(exist_ok=True, parents=True)
+REGLAS.mkdir(exist_ok=True, parents=True)
 
 # ─────────────────────────── 1 · HELPERS ────────────────────────────────────
 def read_excel_to_pl(path: Path) -> pl.DataFrame:
@@ -124,6 +126,12 @@ def rep(values, times):
     else:
         return values * times
 
+def actualizar_actividades(base: pl.DataFrame, reglas: pl.DataFrame) -> pl.DataFrame:
+    return base.join(
+        reglas,
+        on=["REGIONAL", "EDAD", "NOMBRE_TECNOLOGIA"],
+        how="inner"
+    )
 
 with timer("Completo:"):
     # ─────────────────────────── 2 · CARGA DE ARCHIVOS ─────────────────────────
@@ -449,15 +457,170 @@ with timer("Completo:"):
                 on=["CURSO_VIDA", "REGIONAL"],
                 how="left"
             )
+        .rename({"NOMBRE TECNOLOGIA": "NOMBRE_TECNOLOGIA"})    
         )
 
+# ───────────────── 17 · Cargar reglas desde Parquet ─────────────────────────
+    reglas_primera_infancia = pl.read_parquet(REGLAS / "reglas_primera_infancia.parquet")
+    reglas_infancia         = pl.read_parquet(REGLAS / "reglas_infancia.parquet")
+    reglas_adolescencia     = pl.read_parquet(REGLAS / "reglas_adolescencia.parquet")
+    reglas_juventud         = pl.read_parquet(REGLAS / "reglas_juventud.parquet")
+    reglas_adultez          = pl.read_parquet(REGLAS / "reglas_adultez.parquet")
+    reglas_vejez            = pl.read_parquet(REGLAS / "reglas_vejez.parquet")
 
-        # opcional: guardar
-    with timer("ParquetFinal.parquet"):
-        reglas_infancia_cerete.write_parquet(
-            OUT / "reglas_infancia_cerete_python.parquet",
-            compression="zstd"
+# ───────────────── 18 · Aplicar reglas a cada grupo ─────────────────────────
+    with timer("Aplicar reglas por grupo"):
+        unif_pi   = actualizar_actividades(unificado, reglas_primera_infancia)
+        unif_inf  = actualizar_actividades(unificado, reglas_infancia)
+        unif_ado  = actualizar_actividades(unificado, reglas_adolescencia)
+        unif_juv  = actualizar_actividades(unificado, reglas_juventud)
+        unif_adul = actualizar_actividades(unificado, reglas_adultez)
+        unif_vej  = actualizar_actividades(unificado, reglas_vejez)
+
+        unificado_general = pl.concat(
+            [unif_pi, unif_inf, unif_ado, unif_juv, unif_adul, unif_vej]
+        )
+    
+# ───────────────── 19 · Filtrar por sexo ─────────────────────────────────────
+    activ_mujer = {
+        "TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO",
+        "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )",
+        "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (CITOLOGIA )",
+        "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (TÉCNICAS DE INSPECCIÓN VISUAL CON ÁCIDO ACÉTICO Y LUGOL)",
+        "PRUEBA DE EMBARAZO",
+        "INSERCIÓN DE DISPOSITIVO INTRAUTERINO ANTICONCEPTIVO [DIU]",
+        "INSERCIÓN DE ANTICONCEPTIVOS SUBDÉRMICOS",
+        "ATENCIÓN POR PROFESIONAL DE ENFERMERÍA, MEDICINA GENERAL O NUTRICIÓN PARA LA PROMOCIÓN Y APOYO DE LA LACTANCIA MATERNA",
+        "SUMINISTRO DE ANTICONCEPTIVO ORAL O INYECTABLE",
+        "VACUNACIÓN CONTRA EL VIRUS DE PAPILOMA HUMANO (VPH)"
+    }
+
+    activ_hombre = {"TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)"}
+
+    with timer("Filtrar por sexo"):
+        unificado_general = (
+            unificado_general
+            .filter(
+                ~(
+                    (pl.col("SEXO") == "M") & (pl.col("NOMBRE_TECNOLOGIA").is_in(activ_mujer))
+                )
+                &
+                ~(
+                    (pl.col("SEXO") == "F") & (pl.col("NOMBRE_TECNOLOGIA").is_in(activ_hombre))
+                )
+            )
         )
 
+# ───────────────── 20 · Seleccionar columnas finales ────────────────────────
+    cols_finales = [
+        "REGIONAL","TIPO_DOCUMENTO","DOCUMENTO","PRIMER_APELLIDO","SEGUNDO_APELLIDO",
+        "PRIMER_NOMBRE","SEGUNDO_NOMBRE","FECHA_NACIMIENTO","EDAD","EDAD_AMD",
+        "CURSO_VIDA","SEXO","ZONA","REGIMEN","DIRECCION","TELEFONO","CELULAR",
+        "CORREO","FINALIDAD","CODIGO_SERVICIO","SERVICIO","CUPS","NOMBRE_TECNOLOGIA",
+        "frecuencia_meses","NOVEDAD"
+    ]    
+
+    unificado_general = unificado_general.select(cols_finales)
+
+# ───────────────── 22 · FECHA_INGRESO y FECHA_FIN ───────────────────────────
+
+    #  Serie con DOCUMENTOS de los pacientes nuevos
+    doc_nuevos = nuevos_registros.select("DOCUMENTO").to_series()
+
+    with timer("Añadir fechas de contrato"):
+        BASE_PYM = (
+            unificado_general
+            # ── FECHA_INGRESO por regional ──────────────────────────────────────
+            .with_columns(
+                pl.when(pl.col("REGIONAL") ==  "CERETE").then(pl.lit("2025-02-01"))
+                .when(pl.col("REGIONAL") ==  "SUCRE" ).then(pl.lit("2024-08-01"))
+                .otherwise(None)
+                .str.strptime(pl.Date, "%Y-%m-%d")
+                .alias("FECHA_INGRESO")
+            )
+            # ── FECHA_FIN = FECHA_INGRESO + 1 año – 1 día ───────────────────────
+            .with_columns(
+                (pl.col("FECHA_INGRESO")
+                .dt.offset_by("1y")              # +1 año
+                - pl.duration(days=1)            # -1 día
+                ).alias("FECHA_FIN")
+            )
+            # ── Sobrescribir FECHA_INGRESO para pacientes nuevos ────────────────
+            .with_columns(
+                pl.when(pl.col("DOCUMENTO").is_in(doc_nuevos))
+                .then(pl.lit("2025-05-01").str.strptime(pl.Date, "%Y-%m-%d"))
+                .otherwise(pl.col("FECHA_INGRESO"))
+                .alias("FECHA_INGRESO")
+            )
+            # ── Recalcular FECHA_FIN para los nuevos (misma lógica) ─────────────
+            .with_columns(
+                (pl.col("FECHA_INGRESO")
+                .dt.offset_by("1y")
+                - pl.duration(days=1)
+                ).alias("FECHA_FIN")
+            )
+        )
+
+    # ───────────────── 24 · Concat reglas en una sola tabla ─────────────────────
+    reglas_completas = pl.concat([
+        reglas_primera_infancia, reglas_infancia, reglas_adolescencia,
+        reglas_juventud, reglas_adultez, reglas_vejez
+    ])
+
+    # ───────────────── 25 · Añadir TIPO_EDAD y EDAD_VALOR numérico ──────────────
+    reglas_completas = reglas_completas.with_columns([
+        pl.when(pl.col("EDAD").str.contains("M"))
+        .then(pl.lit("M")).otherwise(pl.lit("A"))
+        .alias("TIPO_EDAD"),
+
+        pl.col("EDAD").str.replace(" M", "").cast(pl.Int64).alias("EDAD_VALOR")
+    ])
+
+    # ───────────────── 26 · Agrupar y crear rango de edad ───────────────────────
+    reglas_agrupadas = (
+        reglas_completas
+        .group_by(["NOMBRE_TECNOLOGIA", "REGIONAL", "TIPO_EDAD", "frecuencia_meses"])
+        .agg([
+            pl.col("EDAD").implode().alias("EDADES_LISTA"),          # ← aquí
+            pl.col("EDAD_VALOR").implode().alias("VALORES")          # ← y aquí
+        ])
+    .with_columns(
+        pl.when(pl.col("VALORES").list.len() == 1)
+        .then(
+            pl.when(pl.col("TIPO_EDAD") == "M")
+                .then(pl.format("{} M", pl.col("VALORES").list.first()))
+                .otherwise(pl.col("VALORES").list.first().cast(pl.Utf8))
+        )
+        .otherwise(
+            pl.when(pl.col("TIPO_EDAD") == "M")
+                .then(pl.format("{}-{} M",
+                                pl.col("VALORES").list.min(),
+                                pl.col("VALORES").list.max()))
+                .otherwise(pl.format("{}-{}",
+                                pl.col("VALORES").list.min(),
+                                pl.col("VALORES").list.max()))
+        )
+        .alias("RANGO_EDAD")
+    )
+    .drop("VALORES")          # ya no se necesita la lista numérica
+    )
+    
+
+    # ───────────────── 27 · Expandir (explode) para cruce individual ────────────
+    reglas_expandidas = (
+        reglas_agrupadas
+        .explode("EDADES_LISTA")          # 1 fila por edad
+        .rename({"EDADES_LISTA": "EDAD"})
+        .select("REGIONAL", "NOMBRE_TECNOLOGIA", "frecuencia_meses",
+                "EDAD", "RANGO_EDAD")
+    )
+
+    # ───────────────── 28 · Guardar Parquet ─────────────────────────────────────
+    reglas_expandidas.write_parquet(
+        OUT / "reglas_expandidas_python.parquet",
+        compression="zstd"
+    )
+
+    print("✅ reglas_expandidas:", OUT / "reglas_expandidas.parquet")
 
 

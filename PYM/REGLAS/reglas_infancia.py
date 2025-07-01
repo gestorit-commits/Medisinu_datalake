@@ -3,7 +3,7 @@ from pathlib import Path
 
 BASE = Path(r"C:/Users/DautmerJavierContrer/OneDrive - Inovait SAS/Medisinu/Script R - Python - Gomedisys/PYM")
 NT   = BASE / "NOTAS_TECNICAS"
-OUT  = BASE / "Salidas Por parte"
+OUT  = BASE / "REGLAS"
 OUT.mkdir(exist_ok=True, parents=True)
 
 # ── 1. Vectores “replicados” exactamente como en R ──────────────────────────
@@ -117,8 +117,7 @@ reglas_infancia_sucre = pl.DataFrame({
 
 reglas_infancia = pl.concat([reglas_infancia_cerete, reglas_infancia_sucre])
 
-
 reglas_infancia.write_parquet(
-    OUT / "reglas_infancia_python.parquet",
-    compression="zstd"
-)
+            OUT / "reglas_infancia.parquet",
+            compression="zstd"
+        )
