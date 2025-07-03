@@ -1,0 +1,9 @@
+findspark
+python-dotenv
+polars
+pandas
+openpyxl
+numpy
+tqdm
+fastexcel
+sqlalchemy

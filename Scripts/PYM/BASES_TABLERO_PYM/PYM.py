@@ -26,7 +26,7 @@ else:                                       # versiones ≥ 0.20.x
     pl.Config.set_tbl_cols(100)
 
 
-BASE = Path(r"C:/Users/DautmerJavierContrer/OneDrive - Inovait SAS/Medisinu/Script R - Python - Gomedisys/PYM")
+BASE = Path(__file__).resolve().parent.parent
 NT   = BASE / "NOTAS_TECNICAS"
 OUT  = BASE / "Salidas Por parte"
 REGLAS  = BASE / "REGLAS"
