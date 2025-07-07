@@ -30,6 +30,13 @@ def date_transformation(data : pl.DataFrame) -> pl.DataFrame:
         .alias('Fecha Asignacion')
     ])
 
+    data = data.with_columns([
+        pl.col('Atendido')
+        .str.strptime(pl.Datetime, format='%d/%m/%Y %I:%M %p', strict=False)
+        .dt.strftime('%d/%m/%Y %H:%M')
+        .alias('Atendido')
+    ])
+
     return data
 
 
