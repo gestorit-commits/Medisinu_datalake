@@ -1,11 +1,12 @@
 # ─────────────────────────── 0 · IMPORTS Y RUTAS ────────────────────────────
 from pathlib import Path
-import pandas as pd          
-import polars as pl          
+import pandas as pd        
+import polars as pl
 import time
 from contextlib import contextmanager
 from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
+from dateutil import parser
 import numpy as np
 import re
 
@@ -25,8 +26,8 @@ if hasattr(pl.Config, "set_tbl_columns"):   # versiones ≤ 0.19.x
 else:                                       # versiones ≥ 0.20.x
     pl.Config.set_tbl_cols(100)
 
-
-BASE = Path(__file__).resolve().parent.parent
+#BASE = Path(__file__).resolve().parent.parent
+BASE = Path(r"C:/Users/DautmerJavierContrer/Downloads/Git-Medisinu/BC1_Datalake_Gomedisys_Enterprise_Renal/Scripts/PYM")
 NT   = BASE / "NOTAS_TECNICAS"
 OUT  = BASE / "Salidas Por parte"
 REGLAS  = BASE / "REGLAS"
@@ -37,6 +38,28 @@ REGLAS.mkdir(exist_ok=True, parents=True)
 def read_excel_to_pl(path: Path) -> pl.DataFrame:
     """Lee un .xlsx en pandas y lo convierte a Polars (todo como texto)."""
     return pl.from_pandas(pd.read_excel(path, dtype=str, engine="calamine"))
+
+def cargar_archivos(path: Path, regional: str, regimen: str) -> pl.DataFrame:
+        """
+        Lee un .txt separado por comas (sin encabezado), convierte todo a texto
+        y añade columnas REGIONAL y REGIMEN.
+        """
+        df = (
+            pl.read_csv(
+                path,
+                has_header=False,
+                encoding="latin1",
+                infer_schema_length=0,      # no hace segunda pasada para tipar
+                separator=",",              # explícito por claridad
+                null_values=[""]            # trata cadena vacía como NULL
+            )
+            .with_columns([
+                pl.all().cast(pl.Utf8),
+                pl.lit(regional).alias("REGIONAL"),
+                pl.lit(regimen).alias("REGIMEN"),
+            ])
+        )
+        return df
 
 def sanitize_cols(df: pl.DataFrame) -> pl.DataFrame:
     """Normaliza encabezados: strip, reemplaza NBSP, cambia espacios por '_'."""
@@ -71,47 +94,47 @@ def drop_unnamed(df: pl.DataFrame) -> pl.DataFrame:
     return df.select(keep_cols)    
 
 def age_metrics(birth):
-    if birth is None or pd.isna(birth):
-        return None
+            if birth is None or pd.isna(birth):
+                return None
 
-    # ── Asegura que ambas sean datetime.date ─────────────────────
-    if isinstance(birth, pd.Timestamp):
-        birth = birth.date()
-    elif not isinstance(birth, date):
-        # por si viniera como string
-        birth = pd.to_datetime(birth).date()
+            # ── Asegura que ambas sean datetime.date ─────────────────────
+            if isinstance(birth, pd.Timestamp):
+                birth = birth.date()
+            elif not isinstance(birth, date):
+                # por si viniera como string
+                birth = pd.to_datetime(birth).date()
 
-    rd = relativedelta(HOY, birth)
-    edad_a = rd.years
-    edad_m_tot = edad_a * 12 + rd.months
-    edad_d_tot = (HOY - birth).days
-    edad_m = rd.months
-    edad_d = rd.days
+            rd = relativedelta(HOY, birth)
+            edad_a = rd.years
+            edad_m_tot = edad_a * 12 + rd.months
+            edad_d_tot = (HOY - birth).days
+            edad_m = rd.months
+            edad_d = rd.days
 
-    edad_amd  = (
-        f"0 años, {edad_m_tot} meses, {edad_d} días"
-        if edad_a < 1
-        else f"{edad_a} años, {edad_m} meses, {edad_d} días"
-    )
-    edad_repr = f"{edad_m_tot} M" if edad_a < 3 else str(edad_a)
+            edad_amd  = (
+                f"0 años, {edad_m_tot} meses, {edad_d} días"
+                if edad_a < 1
+                else f"{edad_a} años, {edad_m} meses, {edad_d} días"
+            )
+            edad_repr = f"{edad_m_tot} M" if edad_a < 3 else str(edad_a)
 
-    if   edad_a <= 5:  curso = "PRIMERA_INFANCIA"
-    elif edad_a <=11:  curso = "INFANCIA"
-    elif edad_a <=17:  curso = "ADOLESCENCIA"
-    elif edad_a <=28:  curso = "JUVENTUD"
-    elif edad_a <=59:  curso = "ADULTEZ"
-    else:              curso = "VEJEZ"
+            if   edad_a <= 5:  curso = "PRIMERA_INFANCIA"
+            elif edad_a <=11:  curso = "INFANCIA"
+            elif edad_a <=17:  curso = "ADOLESCENCIA"
+            elif edad_a <=28:  curso = "JUVENTUD"
+            elif edad_a <=59:  curso = "ADULTEZ"
+            else:              curso = "VEJEZ"
 
-    return dict(
-        EDAD_AÑOS          = edad_a,
-        EDAD_MESES_TOTALES = edad_m_tot,
-        EDAD_DIAS_TOTALES  = edad_d_tot,
-        EDAD_MESES         = edad_m,
-        EDAD_DIAS          = edad_d,
-        EDAD_AMD           = edad_amd,
-        EDAD               = edad_repr,
-        CURSO_VIDA         = curso,
-    )
+            return dict(
+                EDAD_AÑOS          = edad_a,
+                EDAD_MESES_TOTALES = edad_m_tot,
+                EDAD_DIAS_TOTALES  = edad_d_tot,
+                EDAD_MESES         = edad_m,
+                EDAD_DIAS          = edad_d,
+                EDAD_AMD           = edad_amd,
+                EDAD               = edad_repr,
+                CURSO_VIDA         = curso,
+            )
 
 def rep(values, times):
     """
@@ -133,7 +156,7 @@ def actualizar_actividades(base: pl.DataFrame, reglas: pl.DataFrame) -> pl.DataF
         reglas,
         on=["REGIONAL", "EDAD", "NOMBRE_TECNOLOGIA"],
         how="inner"
-    )
+    ) 
 
 def edades_durante_contrato(fecha_nac, fecha_ini, fecha_fin):
     # ── normalizar a Timestamp ────────────────────────────────────────────
@@ -157,88 +180,6 @@ def merge_list_strings(series: pl.Series) -> str:
             vals.update(map(str.strip, s.split(",")))
         return ", ".join(sorted(vals))
 
-def num_actividades(row):
-        edades_obj   = row["EDAD_QUE_TUVO"]
-        freq         = row["frecuencia_meses"]
-        tech         = row["NOMBRE_TECNOLOGIA"]
-        doc          = row["DOCUMENTO"]
-
-        # 0. valores por defecto
-        motivo = pd.NA
-        valor_freq = 1 if freq == 12 else 2 if freq == 6 else 1
-
-        # 1. NA en datos básicos
-        if pd.isna(edades_obj) or pd.isna(freq) or pd.isna(tech):
-            motivo = f"Datos faltantes para DOC {doc}"
-            return valor_freq if pd.notna(freq) else 0, motivo
-
-        # 2. separa edades
-        edades = [e.strip() for e in str(edades_obj).split(",") if e.strip()]
-        if not edades:
-            motivo = f"EDAD_QUE_TUVO vacía para DOC {doc}"
-            return valor_freq, motivo
-
-        meses = [int(e[:-2]) for e in edades if e.endswith("M")]
-        años  = [int(e)      for e in edades if e.isnumeric()]
-        meses += [a * 12 for a in años]
-
-        if not meses:
-            motivo = f"Edades no numéricas para DOC {doc}"
-            return valor_freq, motivo
-
-        rangos = rangos_actividades.get(tech)
-        if rangos is None:
-            motivo = f"Actividad sin rangos predefinidos para DOC {doc}"
-            return valor_freq, motivo
-
-        rangos_ok = sum(any(r0 <= m <= r1 for m in meses) for r0, r1 in rangos)
-        if rangos_ok == 0:
-            motivo = f"Ninguna edad coincide con rangos para DOC {doc}"
-            rangos_ok = 1
-
-        return rangos_ok * valor_freq, motivo 
-
-def num_actividades(row):
-    edades_obj   = row["EDAD_QUE_TUVO"]
-    freq         = row["frecuencia_meses"]
-    tech         = row["NOMBRE_TECNOLOGIA"]
-    doc          = row["DOCUMENTO"]
-
-    # 0. valores por defecto
-    motivo = pd.NA
-    valor_freq = 1 if freq == 12 else 2 if freq == 6 else 1
-
-    # 1. NA en datos básicos
-    if pd.isna(edades_obj) or pd.isna(freq) or pd.isna(tech):
-        motivo = f"Datos faltantes para DOC {doc}"
-        return valor_freq if pd.notna(freq) else 0, motivo
-
-    # 2. separa edades
-    edades = [e.strip() for e in str(edades_obj).split(",") if e.strip()]
-    if not edades:
-        motivo = f"EDAD_QUE_TUVO vacía para DOC {doc}"
-        return valor_freq, motivo
-
-    meses = [int(e[:-2]) for e in edades if e.endswith("M")]
-    años  = [int(e)      for e in edades if e.isnumeric()]
-    meses += [a * 12 for a in años]
-
-    if not meses:
-        motivo = f"Edades no numéricas para DOC {doc}"
-        return valor_freq, motivo
-
-    rangos = rangos_actividades.get(tech)
-    if rangos is None:
-        motivo = f"Actividad sin rangos predefinidos para DOC {doc}"
-        return valor_freq, motivo
-
-    rangos_ok = sum(any(r0 <= m <= r1 for m in meses) for r0, r1 in rangos)
-    if rangos_ok == 0:
-        motivo = f"Ninguna edad coincide con rangos para DOC {doc}"
-        rangos_ok = 1
-
-    return rangos_ok * valor_freq, motivo
-
 def edades_a_meses(cadena):
     """Devuelve lista de edades en meses a partir de '1 M, 2, 3 M'."""
     edades = [e.strip() for e in re.split(r",\s*", cadena) if e.strip()]
@@ -254,30 +195,9 @@ def prox_umbral(m):
     """36→48, 48→60, 60→72, otro→m+1"""
     return {36:48, 48:60, 60:72}.get(m, m+1)
 
-def cargar_archivos(path: Path, regional: str, regimen: str) -> pl.DataFrame:
-        """
-        Lee un .txt separado por comas (sin encabezado), convierte todo a texto
-        y añade columnas REGIONAL y REGIMEN.
-        """
-        df = (
-            pl.read_csv(
-                path,
-                has_header=False,
-                encoding="latin1",
-                infer_schema_length=0,      # no hace segunda pasada para tipar
-                separator=",",              # explícito por claridad
-                null_values=[""]            # trata cadena vacía como NULL
-            )
-            .with_columns([
-                pl.all().cast(pl.Utf8),
-                pl.lit(regional).alias("REGIONAL"),
-                pl.lit(regimen).alias("REGIMEN"),
-            ])
-        )
-        return df    
-
 def fecha_tope_py(row):
     # datos básicos
+    
     nac         = row.FECHA_NACIMIENTO
     edad_que    = row.EDAD_QUE_TUVO
     freq        = row.frecuencia_meses
@@ -348,7 +268,7 @@ def fecha_atencion_py(row):
     # acotar al contrato
     f_base = max(ini, min(f_base, fin))
 
-    return f_base        
+    return f_base
 
 with timer("Completo:"):
     # ─────────────────────────── 2 · CARGA DE ARCHIVOS ─────────────────────────
@@ -375,6 +295,7 @@ with timer("Completo:"):
                     ).alias("CELULAR")
                 )
                 .drop(["TELEFONO_MOVIL", "TELEFONO1", "TELEFONO2"])
+                
         )
 
     # ───────────────── 4 · MAPEOS DE COLUMNAS ───────────────────────────────────
@@ -396,11 +317,30 @@ with timer("Completo:"):
             "CELULAR":                "CELULAR",
             "bdic_regimen":           "REGIMEN",
         }
+
+    with timer("Enriquecer sucre"):
+        sucre = (
+            sucre.rename({"ACPC_AFILIADO": "DOCUMENTO"})  # llave para el join
+                .with_columns(pl.col("DOCUMENTO").cast(pl.Utf8))
+                .join(
+                    telefonos.select("DOCUMENTO", "TELEFONO_MOVIL", "TELEFONO1", "TELEFONO2"),
+                    on="DOCUMENTO",
+                    how="left"
+                )
+                .with_columns(
+                    pl.coalesce(
+                        [pl.col("TELEFONO_MOVIL"), pl.col("TELEFONO1"), pl.col("TELEFONO2")]
+                    ).alias("CELULAR")
+                )
+                .drop(["TELEFONO_MOVIL", "TELEFONO1", "TELEFONO2"])
+                
+        )
+    
     with timer("Mapear Sucre"):
         map_sucre = {
         
         "ACPC_TIPO_DOC_AFILIADO": "TIPO_DOCUMENTO",
-        "ACPC_AFILIADO":          "DOCUMENTO",
+        "DOCUMENTO":          "DOCUMENTO",
         "AFIC_PRIMER_APELLIDO":   "PRIMER_APELLIDO",
         "AFIC_SEGUNDO_APELLIDO":  "SEGUNDO_APELLIDO",
         "AFIC_PRIMER_NOMBRE":     "PRIMER_NOMBRE",
@@ -418,24 +358,22 @@ with timer("Completo:"):
         "AFIC_CORREO":            "CORREO",
         "AFIC_TELEFONO":          "TELEFONO",
     }
-
+    
     # ───────────────── 5 · SELECT + RENAME ROBUSTO ──────────────────────────────
     with timer("Seleccionar Cerete"):
         cerete_sel = select_safe(cerete, map_cerete, extra_cols={"REGIONAL": "CERETE","CORREO":"","TELEFONO":""})
+    
     with timer("Seleccionar Sucre"):
         sucre_sel  = select_safe(sucre,  map_sucre)  # ya trae REGIONAL nativo
 
-    # ───────────────── 6 · AJUSTES DE TIPOS ─────────────────────────────────────
-    """
-    with timer("Ajustar tipos"):
-        to_float = lambda s: pl.col(s).cast(pl.Float64, strict=False)
-        cerete_sel = cerete_sel.with_columns(to_float("DOCUMENTO"), pl.col("CELULAR").cast(pl.Utf8))
-        sucre_sel  = sucre_sel.with_columns(to_float("DOCUMENTO"), pl.col("CELULAR").cast(pl.Utf8))
-    """
-    # ───────────────── 7 · CONCAT Y PARQUET ─────────────────────────────────────
+# ───────────────── 7 · CONCAT Y PARQUET ─────────────────────────────────────
     with timer("Concatenar"):
         personas = pl.concat([cerete_sel, sucre_sel])
-
+        personas = personas.with_columns(
+            pl.col("FECHA_NACIMIENTO")
+            .str.strptime(pl.Datetime, "%Y-%m-%d %H:%M:%S", strict=False)  # Convierte de string con hora a datetime
+            .dt.date()  # Se queda solo con la fecha
+        )
 
     txt_jobs = [
         (BASE / "BDUA_PYM/CERETE/MAYO_2025/EPS0482133607052025_C.txt",   "CERETE", "CONTRIBUTIVO"),
@@ -468,7 +406,7 @@ with timer("Completo:"):
             if personas_actualizadas.select(pl.col(c).null_count()).item() < personas_actualizadas.height
         ]
         personas_actualizadas = personas_actualizadas.select(keep)
-
+        
 
     # ── 9.2 Formatear fecha V11 (dd/mm/yyyy) ────────────────────────────────────
     with timer("Parsear fecha column_11"):
@@ -509,8 +447,9 @@ with timer("Completo:"):
 
     # ── 9.5 Reordenar columnas al mismo orden de 'personas' ────────────────────
     personas_actualizadas = personas_actualizadas.select(personas.columns)
-
     doc_set = personas_actualizadas.select("DOCUMENTO").to_series()
+
+
 
     # ───────────────── 10 · MARCAR NOVEDAD EN 'personas' ───────────────────────
     with timer("Marcar NOVEDAD en personas"):
@@ -520,6 +459,7 @@ with timer("Completo:"):
             .otherwise(pl.lit("Sí"))
             .alias("NOVEDAD")
         )
+        
 
     personas_actualizadas = personas_actualizadas.with_columns(
         [
@@ -528,9 +468,9 @@ with timer("Completo:"):
             pl.col("EDAD").cast(pl.Utf8, strict=False),
             pl.col("EDAD_AMD").cast(pl.Utf8, strict=False),
             pl.col("CURSO_VIDA").cast(pl.Utf8, strict=False),
-            pl.col("FECHA_NACIMIENTO").cast(pl.Utf8, strict=False),
         ]
     )
+
 
 
     # ───────────────── 11 · NUEVOS REGISTROS ───────────────────────────────────
@@ -555,7 +495,7 @@ with timer("Completo:"):
             pl.concat([personas, nuevos_registros])
             .unique(subset=["DOCUMENTO"], keep="first")
         )"""
-        personas = pl.concat([personas, nuevos_registros]).unique("DOCUMENTO")
+        personas = pl.concat([personas, nuevos_registros]).unique("DOCUMENTO")   
 
     # ── 13.1  Ficha técnica SUCRE ───────────────────────────────────────────────
     with timer("Leer ficha técnica Sucre"):
@@ -599,8 +539,8 @@ with timer("Completo:"):
         # 1) FECHA_NACIMIENTO → pandas Series de fechas
         fechas_pd = (
             personas
-            .select(pl.col("FECHA_NACIMIENTO").str.strptime(pl.Date, "%Y-%m-%d", strict=False))
-            .to_pandas()["FECHA_NACIMIENTO"]        # pandas.Series dtype datetime64[ns]
+            .with_columns(pl.col("FECHA_NACIMIENTO").cast(pl.Date, strict=False))
+            .to_pandas()["FECHA_NACIMIENTO"]
         )
 
         # 2) Aplicar age_metrics fila a fila → DataFrame pandas
@@ -625,7 +565,8 @@ with timer("Completo:"):
             "EDAD_MESES", "EDAD_DIAS"
         ])
 
-# ───────────────── 16 · CRUCE FICHA TÉCNICA + PERSONAS ──────────────────────
+
+    # ───────────────── 16 · CRUCE FICHA TÉCNICA + PERSONAS ──────────────────────
     with timer("Preparar fichas técnicas"):
         ficha_tecnica_cerete = (
             ficha_tecnica_cerete
@@ -645,16 +586,13 @@ with timer("Completo:"):
         fichas_unidas = pl.concat([ficha_tecnica_cerete, ficha_tecnica_sucre])
 
     with timer("Left-join personas ↔ fichas"):
-        unificado = (
-            personas
-            .join(
-                fichas_unidas,
-                on=["CURSO_VIDA", "REGIONAL"],
-                how="left"
-            )
-        .rename({"NOMBRE TECNOLOGIA": "NOMBRE_TECNOLOGIA"})    
+        unificado = personas.join(
+            fichas_unidas,
+            on=["CURSO_VIDA", "REGIONAL"],
+            how="left"
         )
 
+        unificado = unificado.rename({"NOMBRE TECNOLOGIA": "NOMBRE_TECNOLOGIA"})
 # ───────────────── 17 · Cargar reglas desde Parquet ─────────────────────────
     reglas_primera_infancia = pl.read_parquet(REGLAS / "reglas_primera_infancia.parquet")
     reglas_infancia         = pl.read_parquet(REGLAS / "reglas_infancia.parquet")
@@ -663,7 +601,7 @@ with timer("Completo:"):
     reglas_adultez          = pl.read_parquet(REGLAS / "reglas_adultez.parquet")
     reglas_vejez            = pl.read_parquet(REGLAS / "reglas_vejez.parquet")
 
-# ───────────────── 18 · Aplicar reglas a cada grupo ─────────────────────────
+    # ───────────────── 18 · Aplicar reglas a cada grupo ─────────────────────────
     with timer("Aplicar reglas por grupo"):
         unif_pi   = actualizar_actividades(unificado, reglas_primera_infancia)
         unif_inf  = actualizar_actividades(unificado, reglas_infancia)
@@ -674,9 +612,9 @@ with timer("Completo:"):
 
         unificado_general = pl.concat(
             [unif_pi, unif_inf, unif_ado, unif_juv, unif_adul, unif_vej]
-        )
-    
-# ───────────────── 19 · Filtrar por sexo ─────────────────────────────────────
+        )    
+
+    # ───────────────── 19 · Filtrar por sexo ─────────────────────────────────────
     activ_mujer = {
         "TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO",
         "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )",
@@ -704,9 +642,9 @@ with timer("Completo:"):
                     (pl.col("SEXO") == "F") & (pl.col("NOMBRE_TECNOLOGIA").is_in(activ_hombre))
                 )
             )
-        )
+        )       
 
-# ───────────────── 20 · Seleccionar columnas finales ────────────────────────
+    # ───────────────── 20 · Seleccionar columnas finales ────────────────────────
     cols_finales = [
         "REGIONAL","TIPO_DOCUMENTO","DOCUMENTO","PRIMER_APELLIDO","SEGUNDO_APELLIDO",
         "PRIMER_NOMBRE","SEGUNDO_NOMBRE","FECHA_NACIMIENTO","EDAD","EDAD_AMD",
@@ -715,7 +653,7 @@ with timer("Completo:"):
         "frecuencia_meses","NOVEDAD"
     ]    
 
-    unificado_general = unificado_general.select(cols_finales)
+    unificado_general = unificado_general.select(cols_finales)          
 
 # ───────────────── 22 · FECHA_INGRESO y FECHA_FIN ───────────────────────────
 
@@ -771,6 +709,7 @@ with timer("Completo:"):
         pl.col("EDAD").str.replace(" M", "").cast(pl.Int64).alias("EDAD_VALOR")
     ])
 
+        
     # ───────────────── 26 · Agrupar y crear rango de edad ───────────────────────
     reglas_agrupadas = (
         reglas_completas
@@ -799,7 +738,7 @@ with timer("Completo:"):
     )
     .drop("VALORES")          # ya no se necesita la lista numérica
     )
-    
+
 
     # ───────────────── 27 · Expandir (explode) para cruce individual ────────────
     with timer("reglas expandidas"):
@@ -810,11 +749,10 @@ with timer("Completo:"):
             .select("REGIONAL", "NOMBRE_TECNOLOGIA", "frecuencia_meses",
                     "EDAD", "RANGO_EDAD")
         )
-    
     # ───────────────── 28 · SIMULACIÓN DE EDADES MENSUALES ────────────
     with timer("SIMULACIÓN DE EDADES MENSUALES"):
         cols_needed = ["DOCUMENTO","REGIONAL",
-               "FECHA_NACIMIENTO","FECHA_INGRESO","FECHA_FIN"]
+                "FECHA_NACIMIENTO","FECHA_INGRESO","FECHA_FIN"]
 
         bp_pd = BASE_PYM.select(cols_needed).to_pandas()
 
@@ -841,8 +779,7 @@ with timer("Completo:"):
         edades_filtradas = edades_pacientes.join(
             edades_validas, how="inner", on=["REGIONAL","EDAD"]
         )
-
-    # ───────────────── 29.1  Actividades por paciente y edad ────────────────────
+# ───────────────── 29.1  Actividades por paciente y edad ────────────────────
     with timer("Unir edades ↔ reglas"):
         actividades_pacientes = (
             edades_filtradas
@@ -854,8 +791,7 @@ with timer("Completo:"):
                     "frecuencia_meses","EDAD","RANGO_EDAD")
         )
 
-        # ───────────────── 29.2  Histórico de EDAD-que-tuvo por actividad ──────────
-        # columnas con las que agruparemos todo el bloque
+# ───────────────── 29.2  Histórico de EDAD-que-tuvo por actividad ──────────
         hist1 = (
             actividades_pacientes
             .unique(["DOCUMENTO","REGIONAL","NOMBRE_TECNOLOGIA",
@@ -864,10 +800,9 @@ with timer("Completo:"):
                     "frecuencia_meses","RANGO_EDAD")
             .agg(pl.col("EDAD").sort().alias("EDADES_LISTA"))  # ← sigue siendo List
         )
-        
         keys = ["DOCUMENTO", "REGIONAL", "NOMBRE_TECNOLOGIA", "frecuencia_meses"]
 
-        # 29.3  Rango unificado por paciente + actividad
+        # 1️⃣  lista cruda por grupo
         hist_final = (
             hist1
             .explode("EDADES_LISTA")                 # 1 fila por edad
@@ -893,11 +828,12 @@ with timer("Completo:"):
             .select(keys + ["RANGO_EDAD", "EDAD_QUE_TUVO"])
         )
 
+        # … ahora hist_final existe y puedes seguir:
+        sexo_pac   = BASE_PYM.select("DOCUMENTO","SEXO").unique()
+        hist_sexo  = hist_final.join(sexo_pac, on="DOCUMENTO", how="left")
+
 
         # ───────────────── 29.4  Añadir SEXO y filtrar incompatibles ────────────────
-        sexo_pac = BASE_PYM.select("DOCUMENTO","SEXO").unique()
-        hist_sexo = hist_final.join(sexo_pac, on="DOCUMENTO", how="left")
-
         hist_filtrado = (
             hist_sexo
             .filter(
@@ -905,8 +841,7 @@ with timer("Completo:"):
                 &
                 ~((pl.col("SEXO") == "F") & pl.col("NOMBRE_TECNOLOGIA").is_in(activ_hombre))
             )
-        )
-
+        )        
         vars_adic = (
             BASE_PYM.select(
                 "DOCUMENTO","TIPO_DOCUMENTO","PRIMER_APELLIDO","SEGUNDO_APELLIDO",
@@ -917,7 +852,6 @@ with timer("Completo:"):
         )
 
         BAS_HISTORICA = hist_filtrado.join(vars_adic, on="DOCUMENTO", how="left")
-
         # ───────────────── 29.5  Añadir CUPS según tecnología + regional ────────────
         cups_ref = BASE_PYM.select("CUPS","NOMBRE_TECNOLOGIA","REGIONAL").unique()
 
@@ -925,7 +859,8 @@ with timer("Completo:"):
             cups_ref, on=["NOMBRE_TECNOLOGIA","REGIONAL"], how="left"
         )
 
-    with timer("Num Actividades - Motivo Cero"):
+        
+    with timer("Grabar BAS_HISTORICA.parquet"):
         # ── 1. Diccionarios Python equivalentes ─────────────────────────────────────
         contratos = {
             "SUCRE":  dict(inicio=date(2024, 8, 1), fin=date(2025, 7, 31)),
@@ -951,43 +886,51 @@ with timer("Completo:"):
         # ── 2. Pasar BAS_HISTORICA a pandas para apply fila-a-fila ──────────────────
         bh_pd = BAS_HISTORICA.to_pandas()
 
+        # ── función que devuelve (num, motivo) ──────────────────────────────────────
+        def num_actividades(row):
+            edades_obj   = row["EDAD_QUE_TUVO"]
+            freq         = row["frecuencia_meses"]
+            tech         = row["NOMBRE_TECNOLOGIA"]
+            doc          = row["DOCUMENTO"]
+
+            # 0. valores por defecto
+            motivo = pd.NA
+            valor_freq = 1 if freq == 12 else 2 if freq == 6 else 1
+
+            # 1. NA en datos básicos
+            if pd.isna(edades_obj) or pd.isna(freq) or pd.isna(tech):
+                motivo = f"Datos faltantes para DOC {doc}"
+                return valor_freq if pd.notna(freq) else 0, motivo
+
+            # 2. separa edades
+            edades = [e.strip() for e in str(edades_obj).split(",") if e.strip()]
+            if not edades:
+                motivo = f"EDAD_QUE_TUVO vacía para DOC {doc}"
+                return valor_freq, motivo
+
+            meses = [int(e[:-2]) for e in edades if e.endswith("M")]
+            años  = [int(e)      for e in edades if e.isnumeric()]
+            meses += [a * 12 for a in años]
+
+            if not meses:
+                motivo = f"Edades no numéricas para DOC {doc}"
+                return valor_freq, motivo
+
+            rangos = rangos_actividades.get(tech)
+            if rangos is None:
+                motivo = f"Actividad sin rangos predefinidos para DOC {doc}"
+                return valor_freq, motivo
+
+            rangos_ok = sum(any(r0 <= m <= r1 for m in meses) for r0, r1 in rangos)
+            if rangos_ok == 0:
+                motivo = f"Ninguna edad coincide con rangos para DOC {doc}"
+                rangos_ok = 1
+
+            return rangos_ok * valor_freq, motivo   
+
         # ── aplicar y expandir a dos columnas ───────────────────────────────────────
         bh_pd[["NUM_ACTIVIDADES", "motivo_cero"]] = (
             bh_pd.apply(num_actividades, axis=1, result_type="expand")
         )
 
-        # ── volver a Polars y guardar ───────────────────────────────────────────────
-        BAS_HISTORICA = pl.from_pandas(bh_pd)    
-
-        ## 30 · FECHA_TOPE, motivo_cero, actividad_num
-        with timer("Fecha Tope, motivo cero, actividad num"):
-            # ⇢ pandas para apply
-            bh_pd = BAS_HISTORICA.to_pandas()
-
-            for col in ["FECHA_NACIMIENTO", "FECHA_INGRESO", "FECHA_FIN"]:
-                bh_pd[col] = pd.to_datetime(bh_pd[col], errors="coerce")
-
-            # FECHA_TOPE, motivo_cero, actividad_num
-            bh_pd[["fecha_tope", "razon_no_agendado", "actividad_num"]] = (
-                bh_pd.apply(fecha_tope_py, axis=1, result_type="expand")
-            )
-
-            # duplicar filas si frecuencia = 6  (sub_actividad_num 1 y 2)
-            bh_pd = bh_pd.loc[
-                bh_pd.index.repeat(np.where(bh_pd.frecuencia_meses==6, 2, 1))
-            ].assign(sub_actividad_num=lambda d:
-                    d.groupby(level=0).cumcount()+1)
-
-            # FECHA_DE_ATENCION
-            bh_pd["FECHA_DE_ATENCION"] = bh_pd.apply(fecha_atencion_py, axis=1)
-
-            # ajustar NUM_ACTIVIDADES cuando duplicamos
-            mask = (bh_pd.frecuencia_meses==6) & (bh_pd.NUM_ACTIVIDADES==4)
-            bh_pd.loc[mask,"NUM_ACTIVIDADES"] = 2
-
-            # ⇢ de vuelta a Polars y guardar
-            BAS_HISTORICA = pl.from_pandas(bh_pd) 
-
-
-
-
+        BAS_HISTORICA = pl.from_pandas(bh_pd)

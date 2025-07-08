@@ -2,36 +2,11 @@ import polars as pl
 from itertools import chain, repeat
 from pathlib import Path
 
-BASE = Path(r"C:/Users/DautmerJavierContrer/OneDrive - Inovait SAS/Medisinu/Script R - Python - Gomedisys/PYM")
-NT   = BASE / "NOTAS_TECNICAS"
+BASE = Path(__file__).resolve().parent.parent
 OUT  = BASE / "REGLAS"
 OUT.mkdir(exist_ok=True, parents=True)
 
-def rep(values, each):
-    """
-    • values puede ser escalar o lista.
-    • each   puede ser escalar (repite cada valor 'each' veces)
-              o lista paralela del mismo largo que values.
-    """
-    if not isinstance(values, list):
-        values = [values]
-    if isinstance(each, int):
-        return list(chain.from_iterable(repeat(v, each) for v in values))
-    else:  # each es lista
-        return list(chain.from_iterable(repeat(v, n) for v, n in zip(values, each)))
-
 # CERETE
-
-edad = (
-    rep([f"{m}" for m in range(60, 63)], 26) 
-    + rep([f"{m}" for m in range(63, 66)], 26)    
-    + rep([f"{m}" for m in range(66, 69)], 17)
-    + rep([f"{m}" for m in range(69, 72)], 24)
-    + rep([f"{m}" for m in range(72, 75)], 16)
-    + rep([f"{m}" for m in range(75, 78)], 23) 
-    + rep([f"{m}" for m in range(78, 80)], 14) 
-    + rep([f"{m}" for m in range(80, 111)], 19) 
-)
 
 b0 = ["TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO", "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )", "COLESTEROL DE ALTA DENSIDAD", "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO", "COLESTEROL TOTAL", "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA", "TRIGLICÉRIDOS", "CREATININA EN SUERO U OTROS FLUIDOS", "PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)", "TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES", "UROANÁLISIS", "ASESORÍA PRE Y POS TEST VIH", "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (CITOLOGIA )", "EDUCACIÓN EN SALUD INDIVIDUAL", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
 b1 = ["TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO", "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )", "COLESTEROL DE ALTA DENSIDAD", "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO", "COLESTEROL TOTAL", "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA", "TRIGLICÉRIDOS", "CREATININA EN SUERO U OTROS FLUIDOS", "PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)", "TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES", "UROANÁLISIS", "ASESORÍA PRE Y POS TEST VIH", "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (CITOLOGIA )", "EDUCACIÓN EN SALUD INDIVIDUAL", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
@@ -42,51 +17,45 @@ b5 = ["TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES", "COLESTEROL DE A
 b6 = ["PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "ASESORÍA PRE Y POS TEST VIH", "EDUCACIÓN EN SALUD INDIVIDUAL", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
 b7 = ["COLESTEROL DE ALTA DENSIDAD", "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO", "COLESTEROL TOTAL", "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA", "TRIGLICÉRIDOS", "CREATININA EN SUERO U OTROS FLUIDOS", "PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "UROANÁLISIS", "ASESORÍA PRE Y POS TEST VIH", "EDUCACIÓN EN SALUD INDIVIDUAL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
 
-tecnologia = (
-    rep (b0,3)
-    + rep(b1, 3)   
-    + rep(b2, 3)   
-    + rep(b3, 3)    
-    + rep(b4, 3)    
-    + rep(b5, 3)    
-    + rep(b6, 2)  
-    + rep(b7, 31)
-)
 
-frecuencia = (
-    rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12], 2)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 31)
-)
+freq_b0 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]
+freq_b1 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b2 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b3 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b4 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b5 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b6 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]
+freq_b7 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
 
-reglas_vejez_cerete = pl.DataFrame(
-    {
-        "EDAD":              edad,          # ahora todo texto
-        "NOMBRE_TECNOLOGIA": tecnologia,
-        "frecuencia_meses":  frecuencia,
-        "REGIONAL":          ["CERETE"] * len(edad),
-    },
-    strict=False   # ← Polars ya no se quejará si encuentra tipos mixtos
-)
+edad, tecnologia, frecuencia, regional = [], [], [], []
+
+# helper
+def add_bloque(edades, bloque, frecuencias, veces=1):
+    for _ in range(veces):
+        for e in edades:
+            for tech, freq in zip(bloque, frecuencias):
+                edad.append(e)
+                tecnologia.append(tech)
+                frecuencia.append(freq)
+                regional.append("CERETE")
+
+add_bloque([i for i in range(60,63)], b1,freq_b0, veces=3)
+add_bloque([i for i in range(63,66)], b1,freq_b1, veces=3)
+add_bloque([i for i in range(66, 69)], b2,freq_b2, veces=3)
+add_bloque([i for i in range(69, 72)], b3,freq_b3, veces=3)
+add_bloque([i for i in range(72, 75)], b4,freq_b4, veces=3)
+add_bloque([i for i in range(75, 78)], b5,freq_b5, veces=3)
+add_bloque([i for i in range(78, 80)], b6,freq_b6, veces=2)
+add_bloque([i for i in range(80, 111)], b7,freq_b7, veces=31)
+
+reglas_vejez_cerete = pl.DataFrame({
+    "EDAD": edad,
+    "NOMBRE_TECNOLOGIA": tecnologia,
+    "frecuencia_meses": frecuencia,
+    "REGIONAL": regional
+})
 
 # SUCRE
-
-edad = (
-    rep([f"{m}" for m in range(60, 63)], 25) 
-    + rep([f"{m}" for m in range(63, 66)], 25)    
-    + rep([f"{m}" for m in range(66, 69)], 17)
-    + rep([f"{m}" for m in range(69, 72)], 24)
-    + rep([f"{m}" for m in range(72, 75)], 16)
-    + rep([f"{m}" for m in range(75, 78)], 23) 
-    + rep([f"{m}" for m in range(78, 80)], 14) 
-    + rep([f"{m}" for m in range(80, 111)], 19) 
-)
-
 
 b0 = ["TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO", "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )", "COLESTEROL DE ALTA DENSIDAD", "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO", "COLESTEROL TOTAL", "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA", "TRIGLICÉRIDOS", "CREATININA EN SUERO U OTROS FLUIDOS", "PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)", "TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES", "UROANÁLISIS", "ASESORÍA PRE Y POS TEST VIH", "EDUCACIÓN EN SALUD INDIVIDUAL", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
 b1 = ["TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO", "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )", "COLESTEROL DE ALTA DENSIDAD", "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO", "COLESTEROL TOTAL", "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA", "TRIGLICÉRIDOS", "CREATININA EN SUERO U OTROS FLUIDOS", "PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)", "TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES", "UROANÁLISIS", "ASESORÍA PRE Y POS TEST VIH", "EDUCACIÓN EN SALUD INDIVIDUAL", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
@@ -97,38 +66,47 @@ b5 = ["TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES", "COLESTEROL DE A
 b6 = ["PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "ASESORÍA PRE Y POS TEST VIH", "EDUCACIÓN EN SALUD INDIVIDUAL", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN", "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
 b7 = ["COLESTEROL DE ALTA DENSIDAD", "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO", "COLESTEROL TOTAL", "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA", "TRIGLICÉRIDOS", "CREATININA EN SUERO U OTROS FLUIDOS", "PRUEBA DE EMBARAZO", "PRUEBA RAPIDA TREPONEMICA", "PRUEBA RÁPIDA PARA HEPATITIS B", "PRUEBA RÁPIDA PARA HEPATITIS C", "PRUEBA RAPIDA PARA VIH", "UROANÁLISIS", "ASESORÍA PRE Y POS TEST VIH", "EDUCACIÓN EN SALUD INDIVIDUAL", "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA", "DETARTRAJE SUPRAGINGIVAL", "SUMINISTRO DE PRESERVATIVOS", "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA", "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"]
 
-tecnologia = (
-    rep (b0,3)
-    + rep(b1, 3)   
-    + rep(b2, 3)    
-    + rep(b3, 3)  
-    + rep(b4, 3)  
-    + rep(b5, 3)    
-    + rep(b6, 2)    
-     + rep(b7, 31)
-)
-frecuencia = (
-    rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 3)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12], 2)
-    + rep([12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12], 31)
-)
 
-reglas_vejez_sucre = pl.DataFrame(
-    {
-        "EDAD":              edad,          # ahora todo texto
-        "NOMBRE_TECNOLOGIA": tecnologia,
-        "frecuencia_meses":  frecuencia,
-        "REGIONAL":          ["SUCRE"] * len(edad),
-    },
-    strict=False   # ← Polars ya no se quejará si encuentra tipos mixtos
-)
+freq_b0 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]
+freq_b1 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b2 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b3 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b4 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b5 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+freq_b6 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]
+freq_b7 = [12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 6, 12, 12]
+
+edad, tecnologia, frecuencia, regional = [], [], [], []
+
+# helper
+def add_bloque(edades, bloque, frecuencias, veces=1):
+    for _ in range(veces):
+        for e in edades:
+            for tech, freq in zip(bloque, frecuencias):
+                edad.append(e)
+                tecnologia.append(tech)
+                frecuencia.append(freq)
+                regional.append("SUCRE")
+
+add_bloque([i for i in range(60,63)], b1,freq_b0, veces=3)
+add_bloque([i for i in range(63,66)], b1,freq_b1, veces=3)
+add_bloque([i for i in range(66, 69)], b2,freq_b2, veces=3)
+add_bloque([i for i in range(69, 72)], b3,freq_b3, veces=3)
+add_bloque([i for i in range(72, 75)], b4,freq_b4, veces=3)
+add_bloque([i for i in range(75, 78)], b5,freq_b5, veces=3)
+add_bloque([i for i in range(78, 80)], b6,freq_b6, veces=2)
+add_bloque([i for i in range(80, 111)], b7,freq_b7, veces=31)
+
+reglas_vejez_sucre = pl.DataFrame({
+    "EDAD": edad,
+    "NOMBRE_TECNOLOGIA": tecnologia,
+    "frecuencia_meses": frecuencia,
+    "REGIONAL": regional
+})
 
 reglas_vejez = pl.concat([reglas_vejez_cerete,reglas_vejez_sucre])
+reglas_vejez = reglas_vejez.unique()
+reglas_vejez = reglas_vejez.with_columns(reglas_vejez["EDAD"].cast(pl.Utf8).alias("EDAD"))
 
 reglas_vejez.write_parquet(
             OUT / "reglas_vejez.parquet",
