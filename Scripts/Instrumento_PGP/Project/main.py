@@ -11,6 +11,6 @@ if __name__ == '__main__':
     df.write_parquet("script1.parquet")
     print(f"Execution time: {end_time - start_time} seconds")
 
-    #Save to database
+    #Save to database - Enable this to save data into the database
     #df = save_to_sql(df)
     #print("Data saved to database successfully.")

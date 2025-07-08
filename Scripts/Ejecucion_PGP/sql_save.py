@@ -10,6 +10,7 @@ USER = os.getenv('USER')
 PASSWORD = os.getenv('PASSWORD')
 SERVER = os.getenv('SERVER')
 DATABASE = os.getenv('DATABASE')
+TABLE = os.getenv('TABLE',)
  
  
 connection_string = (
@@ -22,7 +23,7 @@ def save_to_sql(df:DataFrame) -> None:
     try:
         engine = create_engine(connection_string)
         with engine.connect() as connection:
-            df.to_sql('gmd_ejecucion_pgp',con=connection,if_exists='append', index=False)
+            df.to_sql(TABLE,con=connection,if_exists='append', index=False)
  
         print("DataFrame guardado exitosamente en SQL.")
  
@@ -37,7 +38,7 @@ def show_sql_tables() -> None:
     try:
         engine = create_engine(connection_string)
         with engine.connect() as connection:
-            df= pd.read_sql("SELECT * FROM gmd_ejecucion_pgp", con=connection)
+            df= pd.read_sql(f"SELECT * FROM {TABLE}", con=connection)
             print(df.head(10))
  
     except Exception as e:

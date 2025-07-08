@@ -1,16 +1,21 @@
 import polars as pl
 import pandas as pd
 from polars import DataFrame
+from sqlalchemy.pool import NullPool
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 import pyodbc
 import os
+from typing import List
+import sys
+from concurrent.futures import ThreadPoolExecutor
  
 load_dotenv()
 USER = os.getenv('USER')
 PASSWORD = os.getenv('PASSWORD')
 SERVER = os.getenv('SERVER')
 DATABASE = os.getenv('DATABASE')
+TABLE = os.getenv('TABLE',)
  
  
 connection_string = (
@@ -47,35 +52,66 @@ def convert_numpy_types(df : pl.DataFrame) -> pl.DataFrame:
     
     return df_converted
 
-
-def save_to_sql(df : pl.DataFrame):
+def insert_chunk(chunk : pd.DataFrame) -> None:
     """
-    Saves a Polars DataFrame to the SQL Server table 'gmd_instrumento_pgp'.
-
-    This function first converts the input Polars DataFrame to ensure compatibility with SQLAlchemy,
-    then saves it to the specified SQL Server table using the connection string from environment variables.
-
+    Inserts a chunk of data from a Pandas Dataframe into the SQL Server table
     Args:
-        df (pl.DataFrame): The Polars DataFrame to be saved.
-
+        df (pd.DataFrame): The Pandas DataFrame containing the data to be inserted.
     Returns:
         None
-
+    """
+    try:
+        engine = create_engine(connection_string,poolclass=NullPool)
+ 
+        chunk.to_sql(
+            name = TABLE,
+            con=engine,
+            if_exists='append',
+            index=False,
+            method='multi',
+            chunksize=50
+        )
+ 
+        print(f"Chunk of size {len(chunk)} inserted successfully into {TABLE} table.")
+    except Exception as e:
+        print(f"Error inserting chunk into Database:{e}")
+    finally:
+        engine.dispose()
+    
+def save_to_sql(df : pl.DataFrame):
+    """
+    Saves a Polars DataFrame to the SQL Server table.
+ 
+    This function converts the Polars DataFrame to a Pandas DataFrame, splits it into chunks, and inserts each chunk into the specified SQL Server table using multithreading for efficiency.
+ 
+    Args:
+        df (pl.DataFrame): The Polars DataFrame to be saved.
+ 
+    Returns:
+        None
+ 
     Raises:
         Prints an error message if the operation fails.
     """
     try:
         df_converted = convert_numpy_types(df)
-        df_converted = df_converted.to_pandas() 
-        engine = create_engine(connection_string)
-        df_converted.to_sql(
-            name='gmd_instrumento_pgp',
-            con=engine,
-            if_exists='append',
-            index=False,
-            method='multi',  
-            chunksize=50
-        )
-        print(f"DataFrame successfully saved to table gmd_instrumento_pgp")
+        df_converted = df_converted.to_pandas()
+        chunk_size = 10000
+        chunks: List[pd.DataFrame] = [
+            df_converted.iloc[i:i + chunk_size]
+            for i in range(0,len(df_converted),chunk_size)
+        ]
+        print(f"Total chunks to insert: {len(chunks)}")
+ 
+        max_workers = min(len(chunks), os.cpu_count() or 4, 8)
+        print(f"Using {max_workers} threads for insertion.")
+ 
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            executor.map(insert_chunk, chunks)
+ 
+        print(f"DataFrame successfully saved to table")
     except Exception as e:
         print(f"Error saving DataFrame: {e}")
+    except KeyboardInterrupt as k:
+        print("Process interrupted by user.")
+        sys.exit(1)

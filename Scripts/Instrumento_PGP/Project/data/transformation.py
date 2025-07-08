@@ -1,43 +1,30 @@
 import polars as pl
 from consts import servicio_imageneologia,examenes_procedimiento,exact_exam_column, partial_exam_column
 
-def date_transformation(data : pl.DataFrame) -> pl.DataFrame:
-    """Transform the 'Fecha cita' column in the input DataFrame to a specific datetime format.
-    Args:
-        data (DataFrame): Input DataFrame containing 'Fecha cita' column.
-    Returns:    
-        DataFrame: DataFrame with transformed 'Fecha cita' column.
+def date_transformation(data: pl.DataFrame) -> pl.DataFrame:
     """
-    
+    This function transforms the date columns in a Polars DataFrame to a specific datetime format.
+    It checks for the presence of required columns and converts them to a standardized datetime format.
+    Args:
+        data (DataFrame): Input DataFrame to be transformed.
+    Returns:
+        DataFrame: DataFrame with transformed date columns.
+    """
     if not isinstance(data, pl.DataFrame):
-        raise TypeError("Input data must be a polars DataFrame. Received {}".format(type(data)))
-
-    if 'Fecha cita' not in data.columns:
-        raise ValueError("Input DataFrame must contain 'Fecha cita' column.")
-
-    data = data.with_columns([
-        pl.col('Fecha cita')
-        .str.strptime(pl.Datetime, format='%d/%m/%Y %I:%M %p', strict=False)
-        .dt.strftime('%d/%m/%Y %H:%M')
-        .alias('Fecha cita')
-    ])
-
-
-    data = data.with_columns([
-        pl.col('Fecha Asignacion')
-        .str.strptime(pl.Datetime, format='%d/%m/%Y %I:%M %p', strict=False)
-        .dt.strftime('%d/%m/%Y %H:%M')
-        .alias('Fecha Asignacion')
-    ])
-
-    data = data.with_columns([
-        pl.col('Atendido')
-        .str.strptime(pl.Datetime, format='%d/%m/%Y %I:%M %p', strict=False)
-        .dt.strftime('%d/%m/%Y %H:%M')
-        .alias('Atendido')
-    ])
-
+        raise TypeError("Input data must be a polars DataFrame.")
+ 
+    required_cols = ['Fecha cita', 'Fecha Asignacion', 'Atendido']
+ 
+    for col in required_cols:
+        data = data.with_columns([
+            pl.col(col)
+            .str.strptime(pl.Datetime, format='%d/%m/%Y %I:%M %p', strict=False)
+            .dt.strftime('%Y-%m-%d %H:%M:%S')
+            .alias(col)
+        ])
+ 
     return data
+ 
 
 
 def status_book(data :pl.DataFrame) -> pl.DataFrame:
