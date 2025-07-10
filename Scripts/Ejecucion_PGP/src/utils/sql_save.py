@@ -19,7 +19,7 @@ connection_string = (
 )
  
 def save_to_sql(df:DataFrame) -> None:
-
+ 
     try:
         engine = create_engine(connection_string)
         with engine.connect() as connection:
@@ -33,13 +33,18 @@ def save_to_sql(df:DataFrame) -> None:
     except Exception as e:
         print(f"Error al guardar el DataFrame en SQL: {e}")
  
-# Verificar que la información se haya guardado correctamente
+ 
 def show_sql_tables() -> None:
     try:
         engine = create_engine(connection_string)
         with engine.connect() as connection:
             df= pd.read_sql(f"SELECT * FROM {TABLE}", con=connection)
-            print(df.head(10))
+ 
+        if df.empty:
+            raise ValueError("No hay datos en la tabla.")
+       
+        return df
  
     except Exception as e:
         print(f"Error al mostrar las tablas de SQL: {e}")
+ 
