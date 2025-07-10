@@ -6,7 +6,6 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 
-# Ajuste de rutas para Cordoba y Sucre correctamente dentro de Project
 cordoba_dir = Path(__file__).parent.parent / "Cordoba"
 sucre_dir = Path(__file__).parent.parent / "Sucre"
 dir_paths = [cordoba_dir, sucre_dir]
@@ -18,7 +17,6 @@ def extract_excels() -> DataFrame:
 
     all_files = []
     for path in dir_paths:
-        # Buscar todos los archivos .xlsx en la carpeta
         files = glob.glob(str(path / "*.xlsx"))
 
         if not files:
