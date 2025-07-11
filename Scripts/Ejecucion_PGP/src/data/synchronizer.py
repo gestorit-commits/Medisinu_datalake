@@ -4,7 +4,7 @@ import pandas as pd
  
 id_columns = ['MES','CUP','ANIO','EVENTO']
  
-def compare_common_rows(df_excel, df_db, common_ids):
+def compare_common_rows(df_excel:pd.DataFrame, df_db:pd.DataFrame, common_ids:set) -> pd.DataFrame :
     """
     Compares the common rows between two DataFrames based on specified ID columns.
     Returns a DataFrame with the differences.
@@ -40,7 +40,7 @@ def compare_common_rows(df_excel, df_db, common_ids):
         print("Error: The number of common rows does not match between the two DataFrames.")
         return pd.DataFrame()
    
-def apply_changes_to_db(changes, connection):
+def apply_changes_to_db(changes: dict, connection) -> None:
     """
     Applies the changes to the database.
     Args:
@@ -64,7 +64,7 @@ def apply_changes_to_db(changes, connection):
        
         pass
  
-def synchronize_data(df_excel, df_db):
+def synchronize_data(df_excel:pd.DataFrame, df_db:pd.DataFrame) -> dict:
     """
     Synchronizes data between an Excel DataFrame and a database DataFrame.
     Args:
@@ -92,7 +92,11 @@ def synchronize_data(df_excel, df_db):
     print(f"  - Common Rows: {len(common_ids)}")
  
  
-    changes = {}
+    changes = {
+        'insert': pd.DataFrame(),
+        'delete': pd.DataFrame(),
+        'update': pd.DataFrame()
+    }
    
     if len(to_insert) > 0:
         changes['insert'] = df_excel[
