@@ -1,6 +1,6 @@
 import polars as pl
-from polars.testing import assert_frame_equal
 import pandas as pd
+from src.utils.sql_save import connection_string
  
 id_columns = ['MES','CUP','ANIO','EVENTO']
  
@@ -51,18 +51,15 @@ def apply_changes_to_db(changes: dict, connection) -> None:
     """
    
     if 'delete' in changes:
-       
-        pass
+        print(changes['delete'])
    
      
     if 'update' in changes:
-       
-        pass
+        print(changes['update'])
    
    
     if 'insert' in changes:
-       
-        pass
+        print(changes['insert'])
  
 def synchronize_data(df_excel:pd.DataFrame, df_db:pd.DataFrame) -> dict:
     """
@@ -119,6 +116,8 @@ def synchronize_data(df_excel:pd.DataFrame, df_db:pd.DataFrame) -> dict:
             print(changes['update'].head())
         else:
             print(f"\n No updates needed")
+
+    apply_changes_to_db(changes, connection_string)
  
     return changes
  
