@@ -1,5 +1,5 @@
 import polars as pl
-from consts import servicio_imageneologia,examenes_procedimiento,exact_exam_column, partial_exam_column
+from Project.consts import servicio_imageneologia,examenes_procedimiento,exact_exam_column, partial_exam_column
 
 def date_transformation(data: pl.DataFrame) -> pl.DataFrame:
     """

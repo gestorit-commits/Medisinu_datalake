@@ -1,10 +1,9 @@
 import polars as pl
 import pandas as pd
-from polars import DataFrame
 from sqlalchemy.pool import NullPool
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
-import pyodbc
+import time
 import os
 from typing import List
 import sys
@@ -36,15 +35,15 @@ def convert_numpy_types(df : pl.DataFrame) -> pl.DataFrame:
     for col in df_converted.columns:
         
         if df_converted[col].dtype == 'int64':
-            df_converted[col] = df_converted[col].astype('Int64')  # Pandas nullable integer
+            df_converted[col] = df_converted[col].astype('Int64')  
             
         
         elif df_converted[col].dtype == 'float64':
-            df_converted[col] = df_converted[col].astype('Float64')  # Pandas nullable float
+            df_converted[col] = df_converted[col].astype('Float64')  
             
         
         elif df_converted[col].dtype == 'bool':
-            df_converted[col] = df_converted[col].astype('boolean')  # Pandas nullable boolean
+            df_converted[col] = df_converted[col].astype('boolean')  
             
         
         elif df_converted[col].dtype == 'object':
@@ -115,3 +114,25 @@ def save_to_sql(df : pl.DataFrame):
     except KeyboardInterrupt as k:
         print("Process interrupted by user.")
         sys.exit(1)
+
+def obtain_db_df() -> pl.DataFrame:
+    start_time = time.time()
+    print("Obtaining DataFrame from database...")
+    try:
+        engine = create_engine(connection_string)
+        with engine.connect() as connection:
+            query = f"SELECT * FROM {TABLE}"
+
+            df = pl.read_database(query, connection)
+
+        end_time = time.time()
+        print(f"DataFrame obtained from database in {end_time - start_time} seconds.")
+
+
+        if df.is_empty():
+            raise ValueError("No data found in the database table.")
+        
+        return df
+    except Exception as e:
+        print(f"Error obtaining DataFrame from database: {e}")
+        return pl.DataFrame()

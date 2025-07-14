@@ -8,6 +8,7 @@ columns_excel = ['Tipo','Documento','Paciente','Atendido','Profesional','Observa
             'Ingreso','Estado de Ingreso','Observaciones']
 
 def read_file(path : str) -> DataFrame:
+
     df = pl.read_excel(
         path, 
         engine='calamine',
@@ -17,8 +18,6 @@ def read_file(path : str) -> DataFrame:
     )
 
     df.columns = columns_excel
-
-    print(f"Archivo {path} leído correctamente con {df.shape[0]} filas y {df.shape[1]} columnas.")
 
     return df
 
