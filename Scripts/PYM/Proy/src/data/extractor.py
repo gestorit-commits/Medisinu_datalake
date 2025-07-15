@@ -2,8 +2,10 @@ import pandas as pd
 import polars as pl
 from pathlib import Path
 import glob
+from datetime import date
+from dateutil.relativedelta import relativedelta
 from polars import DataFrame
-from typing import Dict, Iterable
+from typing import Dict, Iterable, List, Sequence
 from src.settings.const import schema_sucre, schema_cerete
 
 
@@ -121,3 +123,27 @@ def read_ficha_tecnica_cerete(path: Path, *, skiprows: int | None = None, nrows:
     return pl.from_pandas(pdf)
 
 
+def _build_rango_edad(edades: List[str], tipo: str) -> str:
+    """
+    • `edades`  : lista como ["12 M", "18 M"]  ó ["5", "7"]  …
+    • `tipo`    : "M" si se expresa en meses; de lo contrario se asume en años.
+    Devuelve la cadena rango:
+        • Un solo valor → "12 M"  ó  "5"
+        • Varios valores → "12-18 M"  ó  "5-7"
+    """
+    # quitar " M", convertir a número y ordenar
+    nums = sorted(int(e.replace(" M", "")) for e in edades)
+
+    if len(nums) == 1:
+        return f"{nums[0]} M" if tipo == "M" else str(nums[0])
+    else:
+        rango = f"{nums[0]}-{nums[-1]}"
+        return f"{rango} M" if tipo == "M" else rango
+
+def _months_diff(start: date, end: date) -> int:
+    """Número de meses naturales (inclusive) entre dos fechas."""
+    return (end.year - start.year) * 12 + (end.month - start.month) + 1
+
+def _concat_sorted_unique(valores: Sequence[str]) -> str:
+    """Devuelve 'a, b, c' sin duplicados y ordenados alfabéticamente."""
+    return ", ".join(sorted(set(valores)))

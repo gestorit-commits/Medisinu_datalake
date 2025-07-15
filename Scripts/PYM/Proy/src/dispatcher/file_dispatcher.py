@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Sequence
+from typing import Sequence, List
 import polars as pl
 from polars import DataFrame
 from src.data.extractor import read_file,read_file_cerete, read_file_sucre,cargar_archivos,read_ficha_tecnica_cerete
@@ -7,6 +7,7 @@ from src.settings.const import files_base_inicial_pym
 from src.data.transformation import build_personas
 
 BASE = Path(__file__).parent.parent.parent.parent
+OUT = BASE / "Salidas Por parte"
 Path_sucre = BASE / "NOTAS_TECNICAS" / files_base_inicial_pym[0]
 Path_cerete = BASE / "NOTAS_TECNICAS" / files_base_inicial_pym[1]
 Path_telefonos = BASE / "NOTAS_TECNICAS" / files_base_inicial_pym[2]

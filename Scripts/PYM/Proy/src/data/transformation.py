@@ -1,8 +1,12 @@
 import polars as pl
 from typing import Sequence
-from src.data.extractor import sanitize_cols,drop_unnamed
+from src.data.extractor import sanitize_cols,drop_unnamed, _build_rango_edad,_months_diff,_concat_sorted_unique
+from dateutil.relativedelta import relativedelta
 from datetime import date
+from pathlib import Path
 
+BASE = Path(__file__).parent.parent.parent.parent
+OUT = BASE / "Salidas Por parte"
 
 def date_transformation(df: pl.DataFrame, *, cols: Sequence[str]) -> pl.DataFrame:
     """
@@ -190,6 +194,9 @@ def build_personas_actualizadas(personas_actualizadas: pl.DataFrame, personas: p
         .filter(~pl.col("DOCUMENTO").is_in(doc_existentes))  
         .with_columns(pl.lit("No").alias("NOVEDAD"))
     )
+
+    nuevos_registros.write_parquet(OUT / "nuevos_registros.parquet")
+
     personas = pl.concat([personas, nuevos_registros]).unique("DOCUMENTO")
 
     return personas
@@ -228,90 +235,58 @@ def ficha_tecnica(ficha_tecnica_sucre,ficha_tecnica_cerete) -> tuple[pl.DataFram
     return ficha_tecnica_sucre,ficha_tecnica_cerete
 
 def ajusta_edad_grupo_vida(df: pl.DataFrame) -> pl.DataFrame:
-    HOY = date.today()
-    # ── 1. Días totales entre hoy y nacimiento (enteros) ────────────────────
-    dias_tot = (
-        (pl.lit(HOY) - pl.col("FECHA_NACIMIENTO"))
-        .dt.total_days()
-        .floor()
-        .cast(pl.Int64)
-        .alias("EDAD_DIAS_TOTALES")
-    )
-    df = df.with_columns(dias_tot)
+    
+    hoy = date.today()
 
-    # ── 2. Años y meses totales (exactos) ────────────────────────────────────
-    # Años naturales (restamos 1 si el cumpleaños aún no llegó)
-    df = df.with_columns(
-        (
-            pl.lit(HOY.year) - pl.col("FECHA_NACIMIENTO").dt.year()
-            - (
-                (pl.col("FECHA_NACIMIENTO").dt.month()  > HOY.month)
-                | (
-                    (pl.col("FECHA_NACIMIENTO").dt.month() == HOY.month)
-                    & (pl.col("FECHA_NACIMIENTO").dt.day()   > HOY.day)
-                )
-            ).cast(pl.Int32)
-        ).alias("EDAD_AÑOS")
-    )
+    # Convertir a listas para aplicar cálculo preciso por fila
+    fechas = df.select("FECHA_NACIMIENTO").to_series().to_list()
+    edades = []
+    edades_amd = []
+    edades_str = []
+    cursos = []
 
-    # Meses totales = años*12 + diferencia de meses; corregimos si día > hoy.día
-    df = df.with_columns(
-        (
-            pl.col("EDAD_AÑOS") * 12
-            + (pl.lit(HOY.month) - pl.col("FECHA_NACIMIENTO").dt.month())
-            - (pl.col("FECHA_NACIMIENTO").dt.day() > HOY.day).cast(pl.Int32)
-        ).alias("EDAD_MESES_TOTALES")
-    )
+    for fecha in fechas:
+        if fecha is None:
+            edades.append(None)
+            edades_amd.append(None)
+            edades_str.append(None)
+            cursos.append(None)
+            continue
 
-    # ── 3. Meses y días restantes usando aritmética modular ──────────────────
+        delta = relativedelta(hoy, fecha)
+        años, meses, días = delta.years, delta.months, delta.days
+
+        # EDAD para <3 años → "M", caso contrario → años como string
+        if años < 3:
+            edad_str = f"{años * 12 + meses} M"
+        else:
+            edad_str = str(años)
+
+        edad_amd = f"{años} años, {meses} meses, {días} días"
+
+        # CURSO VIDA según regla de R
+        if años <= 5:
+            curso = "PRIMERA_INFANCIA"
+        elif años <= 11:
+            curso = "INFANCIA"
+        elif años <= 17:
+            curso = "ADOLESCENCIA"
+        elif años <= 28:
+            curso = "JUVENTUD"
+        elif años <= 59:
+            curso = "ADULTEZ"
+        else:
+            curso = "VEJEZ"
+
+        edades.append(edad_str)
+        edades_amd.append(edad_amd)
+        cursos.append(curso) 
+
     df = df.with_columns([
-        (pl.col("EDAD_MESES_TOTALES") % 12).alias("EDAD_MESES"),
-        (
-            pl.col("EDAD_DIAS_TOTALES")
-            - pl.col("EDAD_MESES_TOTALES") * pl.lit(30.437)  # promedio mes
-        ).round(0).cast(pl.Int32).alias("EDAD_DIAS"),
+        pl.Series("EDAD", edades),
+        pl.Series("EDAD_AMD", edades_amd),
+        pl.Series("CURSO_VIDA", cursos),
     ])
-
-    # ── 4. Columnas visuales ─────────────────────────────────────────────────
-    df = df.with_columns([
-        pl.when(pl.col("EDAD_AÑOS") < 1)
-          .then(pl.concat_str([
-              pl.lit("0 años, "),
-              pl.col("EDAD_MESES_TOTALES"), pl.lit(" meses, "),
-              pl.col("EDAD_DIAS"),          pl.lit(" días"),
-          ]))
-          .otherwise(pl.concat_str([
-              pl.col("EDAD_AÑOS"),  pl.lit(" años, "),
-              pl.col("EDAD_MESES"), pl.lit(" meses, "),
-              pl.col("EDAD_DIAS"),  pl.lit(" días"),
-          ]))
-          .alias("EDAD_AMD"),
-
-        pl.when(pl.col("EDAD_AÑOS") < 3)
-          .then(pl.concat_str([pl.col("EDAD_MESES_TOTALES"), pl.lit(" M")]))
-          .otherwise(pl.col("EDAD_AÑOS").cast(pl.Utf8))
-          .alias("EDAD"),
-    ])
-
-    # ── 5. Grupo de vida igual que en R ──────────────────────────────────────
-    df = df.with_columns(
-        pl.when(pl.col("EDAD_AÑOS") <= 5).then(pl.lit("PRIMERA_INFANCIA"))
-          .when(pl.col("EDAD_AÑOS") <= 11).then(pl.lit("INFANCIA"))
-          .when(pl.col("EDAD_AÑOS") <= 17).then(pl.lit("ADOLESCENCIA"))
-          .when(pl.col("EDAD_AÑOS") <= 28).then(pl.lit("JUVENTUD"))
-          .when(pl.col("EDAD_AÑOS") <= 59).then(pl.lit("ADULTEZ"))
-          .otherwise(pl.lit("VEJEZ"))
-          .alias("CURSO_VIDA")
-    )
-
-    # ── 6. Limpiar columnas intermedias ──────────────────────────────────────
-    df = df.drop(
-        "EDAD_AÑOS",
-        "EDAD_MESES_TOTALES",
-        "EDAD_DIAS_TOTALES",
-        "EDAD_MESES",
-        "EDAD_DIAS",
-    )
 
     return df
 
@@ -323,8 +298,7 @@ def cruce_fichas_personas(personas,ficha_tecnica_cerete,ficha_tecnica_sucre) -> 
     ficha_tecnica_sucre.with_columns(
         pl.col("CODIGO_SERVICIO").cast(pl.Utf8, strict=False)
         )
-    print("sucre",ficha_tecnica_sucre.shape)
-    print("cerete",ficha_tecnica_cerete.shape)
+
     # ───────────────────────── 2. Unir CERETE + SUCRE con etiqueta regional ────────
     ficha_tecnica_all = pl.concat(
         [
@@ -365,6 +339,7 @@ def unificado_general(unif_pi,unif_inf,unif_ado,unif_juv,unif_adul,unif_vej) -> 
 
     activ_hombre = {"TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)"}
 
+
     unificado_general = (
         unificado_general
         .filter(
@@ -383,5 +358,263 @@ def unificado_general(unif_pi,unif_inf,unif_ado,unif_juv,unif_adul,unif_vej) -> 
 
     unificado_general = unificado_general.select(cols_finales)     
 
-
     return unificado_general
+
+def fechas_contratos (unificado_general) -> pl.DataFrame:
+    
+    nuevos_registros = pl.read_parquet(OUT / "nuevos_registros.parquet")
+    doc_nuevos = nuevos_registros.select("DOCUMENTO").to_series()
+
+    BASE_PYM = (
+        unificado_general
+        # ── FECHA_INGRESO por regional ──────────────────────────────────────
+        .with_columns(
+            pl.when(pl.col("REGIONAL") ==  "CERETE").then(pl.lit("2025-02-01"))
+            .when(pl.col("REGIONAL") ==  "SUCRE" ).then(pl.lit("2024-08-01"))
+            .otherwise(None)
+            .str.strptime(pl.Date, "%Y-%m-%d")
+            .alias("FECHA_INGRESO")
+        )
+        # ── FECHA_FIN = FECHA_INGRESO + 1 año – 1 día ───────────────────────
+        .with_columns(
+            (pl.col("FECHA_INGRESO")
+            .dt.offset_by("1y")              # +1 año
+            - pl.duration(days=1)            # -1 día
+            ).alias("FECHA_FIN")
+        )
+        # ── Sobrescribir FECHA_INGRESO para pacientes nuevos ────────────────
+        .with_columns(
+            pl.when(pl.col("DOCUMENTO").is_in(doc_nuevos))
+            .then(pl.lit("2025-05-01").str.strptime(pl.Date, "%Y-%m-%d"))
+            .otherwise(pl.col("FECHA_INGRESO"))
+            .alias("FECHA_INGRESO")
+        )
+        # ── Recalcular FECHA_FIN para los nuevos (misma lógica) ─────────────
+        .with_columns(
+            (pl.col("FECHA_INGRESO")
+            .dt.offset_by("1y")
+            - pl.duration(days=1)
+            ).alias("FECHA_FIN")
+        )
+    )
+
+    nuevos_registros = Path( OUT / "nuevos_registros.parquet")
+    if nuevos_registros.exists():
+        nuevos_registros.unlink()
+        print(f"El archivo {nuevos_registros} ha sido eliminado.")
+    else:
+        print(f"El archivo {nuevos_registros} no existe.")
+
+    return BASE_PYM
+
+def construccion_historico_actividades(reglas_primera_infancia,reglas_infancia,reglas_adolescencia,reglas_juventud,reglas_adultez,reglas_vejez) -> pl.DataFrame:
+
+    reglas_completas = pl.concat([
+    reglas_primera_infancia, reglas_infancia, reglas_adolescencia,
+    reglas_juventud, reglas_adultez, reglas_vejez
+    ])
+
+    reglas_completas = reglas_completas.with_columns([
+    pl.when(pl.col("EDAD").str.contains("M"))
+    .then(pl.lit("M")).otherwise(pl.lit("A"))
+    .alias("TIPO_EDAD"),
+    pl.col("EDAD").str.replace(" M", "").cast(pl.Int64).alias("EDAD_VALOR")
+    ])
+
+    reglas_agrupadas = (
+        reglas_completas
+        .group_by(
+            "NOMBRE_TECNOLOGIA",
+            "REGIONAL",
+            "TIPO_EDAD",
+            "frecuencia_meses"
+        )
+        .agg(
+            pl.col("EDAD").alias("EDADES_LISTA")   # ← Polars la devuelve como lista
+        )
+        .with_columns(
+            pl.struct(["EDADES_LISTA", "TIPO_EDAD"]).map_elements(
+                lambda s: _build_rango_edad(s["EDADES_LISTA"], s["TIPO_EDAD"])
+            ).alias("RANGO_EDAD")
+        )
+    )
+
+    reglas_expandidas =  (      
+        reglas_agrupadas
+            .explode("EDADES_LISTA")                          # unnest
+            .rename({"EDADES_LISTA": "EDAD"})                 # rename
+            .select(                                          # select final
+                "REGIONAL",
+                "NOMBRE_TECNOLOGIA",
+                "frecuencia_meses",
+                "EDAD",
+                "RANGO_EDAD",
+            )
+        )
+    reglas_expandidas.write_parquet(OUT / "reglas_expandidas.parquet")
+    return reglas_expandidas
+
+def simulacion_edades_mensuales(base_pym: pl.DataFrame,
+                                reglas_expandidas: pl.DataFrame) -> pl.DataFrame:
+
+    # catálogo EDAD-REGIONAL válido
+    edades_validas = (
+        reglas_expandidas
+        .select("REGIONAL", "EDAD")
+        .unique()
+    )
+
+    edades_pac = (
+        base_pym
+        .select(
+            "DOCUMENTO", "REGIONAL",
+            "FECHA_NACIMIENTO", "FECHA_INGRESO", "FECHA_FIN"
+        )
+        # lista de fechas mes-a-mes, fila por fila
+        .with_columns(
+            pl.struct(["FECHA_INGRESO", "FECHA_FIN"]).map_elements(
+                lambda s: [
+                    d for i in range(_months_diff(s["FECHA_INGRESO"], s["FECHA_FIN"]))
+                    if (d := s["FECHA_INGRESO"] + relativedelta(months=i)) <= s["FECHA_FIN"]
+                ],
+                return_dtype=pl.List(pl.Date)
+            ).alias("FECHAS_MES")
+        )
+        .explode("FECHAS_MES")                         # unnest
+        .rename({"FECHAS_MES": "FECHA"})
+        # edad en meses naturales
+        .with_columns(
+            (
+                (pl.col("FECHA").dt.year() - pl.col("FECHA_NACIMIENTO").dt.year()) * 12
+                + (pl.col("FECHA").dt.month() - pl.col("FECHA_NACIMIENTO").dt.month())
+                - (pl.col("FECHA").dt.day() < pl.col("FECHA_NACIMIENTO").dt.day()).cast(pl.Int32)
+            ).alias("EDAD_MESES")
+        )
+        .with_columns(
+            pl.when(pl.col("EDAD_MESES") < 36)
+              .then(pl.concat_str([pl.col("EDAD_MESES"), pl.lit(" M")]))
+              .otherwise(
+                  (pl.col("EDAD_MESES") / 12).floor().cast(pl.Int32).cast(pl.Utf8)
+              )
+              .alias("EDAD")
+        )
+        .select("DOCUMENTO", "REGIONAL", "FECHA_NACIMIENTO","FECHA_INGRESO","FECHA_FIN","FECHA", "EDAD")
+    )
+
+    edades_filtradas =  edades_pac.join(edades_validas, on=["REGIONAL", "EDAD"], how="semi")
+
+    edades_filtradas.write_parquet(OUT/"edadesfiltradas.parquet")
+    return edades_filtradas
+
+def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_expandidas: pl.DataFrame,BASE_PYM: pl.DataFrame) -> pl.DataFrame:
+
+    # ── 1. Unir edades ↔ reglas y quedarnos con actividades válidas ──────────
+    actividades_pacientes = (
+        edades_filtradas
+        .join(reglas_expandidas, on=["REGIONAL", "EDAD"], how="left")
+        .filter(pl.col("NOMBRE_TECNOLOGIA").is_not_null())
+        .select(
+            "DOCUMENTO", "REGIONAL", "NOMBRE_TECNOLOGIA",
+            "frecuencia_meses", "EDAD", "RANGO_EDAD"
+        )
+    )
+    
+    # ── 2. Historial de EDAD por paciente‑actividad ──────────────────────────
+    historico_actividades = (
+        actividades_pacientes
+        # a) quitar duplicados exactos (equivalente a summarise(drop))
+        .unique(["DOCUMENTO", "REGIONAL", "NOMBRE_TECNOLOGIA",
+                 "frecuencia_meses", "RANGO_EDAD", "EDAD"])
+        # b) agrupar para concatenar EDAD
+        .group_by("DOCUMENTO", "REGIONAL", "NOMBRE_TECNOLOGIA",
+                  "frecuencia_meses", "RANGO_EDAD")
+        .agg(
+            pl.col("EDAD")
+              .map_elements(_concat_sorted_unique, return_dtype=pl.Utf8)
+              .alias("EDAD_QUE_TUVO")
+        )
+    )
+    # ── 3. Combinar rangos de edad (por si hubo más de uno) ──────────────────
+    historico_final = (
+        historico_actividades
+        .group_by("DOCUMENTO", "REGIONAL", "NOMBRE_TECNOLOGIA", "frecuencia_meses")
+        .agg([
+            pl.col("RANGO_EDAD")
+              .map_elements(_concat_sorted_unique, return_dtype=pl.Utf8)
+              .alias("RANGO_EDAD"),
+
+            pl.col("EDAD_QUE_TUVO")
+              .map_elements(
+                  lambda lst: _concat_sorted_unique(
+                      sum((e.split(", ") for e in lst), [])
+                  ),
+                  return_dtype=pl.Utf8
+              )
+              .alias("EDAD_QUE_TUVO")
+        ])
+    )
+    # ── 4. Añadir SEXO y filtrar actividades según género ────────────────────
+    sexo_pacientes = BASE_PYM.select("DOCUMENTO", "SEXO").unique()
+
+    historico_final_sexo = historico_final.join(
+        sexo_pacientes, on="DOCUMENTO", how="left"
+    )
+
+    activ_mujer = {
+        "TAMIZAJE CANCER DE MAMA - EXAMEN CLINICO",
+        "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )",
+        "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (CITOLOGIA )",
+        "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (TÉCNICAS DE INSPECCIÓN VISUAL CON ÁCIDO ACÉTICO Y LUGOL)",
+        "PRUEBA DE EMBARAZO",
+        "INSERCIÓN DE DISPOSITIVO INTRAUTERINO ANTICONCEPTIVO [DIU]",
+        "INSERCIÓN DE ANTICONCEPTIVOS SUBDÉRMICOS",
+        "ATENCIÓN POR PROFESIONAL DE ENFERMERÍA, MEDICINA GENERAL O NUTRICIÓN PARA LA PROMOCIÓN Y APOYO DE LA LACTANCIA MATERNA",
+        "SUMINISTRO DE ANTICONCEPTIVO ORAL O INYECTABLE",
+        "VACUNACIÓN CONTRA EL VIRUS DE PAPILOMA HUMANO (VPH)"
+    }
+
+    activ_hombre = {"TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)"}
+
+    historico_final_filtrado = (
+        historico_final_sexo
+        .filter(
+            ~(
+                (pl.col("SEXO") == "M")
+                & (pl.col("NOMBRE_TECNOLOGIA").is_in(list(activ_mujer)))
+            )
+            & ~(
+                (pl.col("SEXO") == "F")
+                & (pl.col("NOMBRE_TECNOLOGIA").is_in(list(activ_hombre)))
+            )
+        )
+    )
+    # ── 5. Variables adicionales únicas por paciente ────────────────────────
+    variables_adic = (
+        BASE_PYM
+        .select(
+            "DOCUMENTO", "TIPO_DOCUMENTO", "PRIMER_APELLIDO", "SEGUNDO_APELLIDO",
+            "PRIMER_NOMBRE", "SEGUNDO_NOMBRE", "FECHA_NACIMIENTO", "EDAD",
+            "EDAD_AMD", "CURSO_VIDA", "ZONA", "REGIMEN", "DIRECCION",
+            "TELEFONO", "CELULAR", "CORREO", "NOVEDAD",
+            "FECHA_INGRESO", "FECHA_FIN"
+        )
+        .unique("DOCUMENTO")
+    )
+
+    bas_historica = historico_final_filtrado.join(
+        variables_adic, on="DOCUMENTO", how="left"
+    )
+
+    # ── 6. Añadir CUPS usando NOMBRE_TECNOLOGIA + REGIONAL ───────────────────
+    cups_lookup = (
+        BASE_PYM.select("CUPS", "NOMBRE_TECNOLOGIA", "REGIONAL").unique()
+    )
+
+    bas_historica = bas_historica.join(
+        cups_lookup, on=["NOMBRE_TECNOLOGIA", "REGIONAL"], how="left"
+    )
+
+    print(bas_historica.shape)
+    print(bas_historica)
+    return bas_historica    
+
