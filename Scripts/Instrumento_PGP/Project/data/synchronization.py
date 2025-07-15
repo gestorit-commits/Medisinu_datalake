@@ -1,6 +1,31 @@
 import polars as pl
+from tests.configuration import connection_string,engine, TABLE
+from sqlalchemy import text
 
 id_col = 'ID'
+
+def delete_rows(rows:pl.DataFrame, engine) -> None:
+        """
+        Deletes rows from the database based on the provided DataFrame.
+        Args:
+            rows (pl.DataFrame): DataFrame containing the rows to be deleted.
+            engine: SQLAlchemy engine for database connection.
+        Returns:
+            None
+        """
+        try:
+            with engine.connect() as connection:
+
+                for row in rows.iter_rows(named=True):
+                    id_value = row[id_col]
+                    delete_query = text(f"DELETE FROM {TABLE} WHERE {id_col} = :id_value")
+                    connection.execute(delete_query, {"id_value": id_value})
+                connection.commit()
+            print(f"Deleted {len(rows)} rows from the database")
+        except Exception as e:
+            print(f"Error deleting rows: {e}")
+        finally:
+            connection.close()
 
 def compare_common_rows(df_excel: pl.DataFrame, df_db: pl.DataFrame, common_ids: set) -> pl.DataFrame:
     """
@@ -50,6 +75,35 @@ def compare_common_rows(df_excel: pl.DataFrame, df_db: pl.DataFrame, common_ids:
     else:
         print("Error: The number of common rows does not match between the two DataFrames.")
         return pl.DataFrame()
+    
+def updates_to_database(changes: dict) -> None:
+    """
+    Updates the database with the changes provided in the dictionary.
+    Args:
+        changes (dict): Dictionary containing 'insert', 'delete', and 'update' DataFrames.
+    Returns:
+        None
+    """
+
+    if not changes['insert'].is_empty():
+        try:
+            changes['insert'].write_database(TABLE, connection_string, if_table_exists='append')
+            print(f"Inserted {len(changes['insert'])} rows into the database")
+        except Exception as e:
+            print(f"Error inserting rows: {e}")
+
+    if not changes['delete'].is_empty():
+        delete_rows(changes['delete'], engine)
+
+    if not changes['update'].is_empty():
+        try:
+            delete_rows(changes['update'], engine)
+            changes['update'].write_database(TABLE, connection_string, if_table_exists='append')
+            print(f"Updated {len(changes['update'])} rows in the database")
+        except Exception as e:
+            print(f"Error updating rows: {e}")
+
+    return
 
 def sync_database(df_excel: pl.DataFrame, df_database: pl.DataFrame):
     """
@@ -95,5 +149,7 @@ def sync_database(df_excel: pl.DataFrame, df_database: pl.DataFrame):
             print(changes['update'].head())
         else:
             print(f"\n No updates needed")
+
+    updates_to_database(changes)
  
     return len(rows_to_insert), len(rows_to_delete), len(common_ids)

@@ -116,6 +116,14 @@ def save_to_sql(df : pl.DataFrame):
         sys.exit(1)
 
 def obtain_db_df() -> pl.DataFrame:
+    """
+    This function retrieves a DataFrame from the SQL Server database.
+    Args:
+        None
+
+    Returns:
+        pl.DataFrame: A Polars DataFrame containing the data from the SQL Server table.
+    """
     start_time = time.time()
     print("Obtaining DataFrame from database...")
     try:
