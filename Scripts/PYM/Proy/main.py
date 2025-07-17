@@ -18,7 +18,8 @@ from src.data.transformation import build_personas_actualizadas, \
                                     simulacion_edades_mensuales,cruce_actividades_construccion_final, \
                                     actividades_por_paciente, fecha_tope, codigo_diario_tablero_pym, \
                                     build_pym_general,laboratorios,build_base_medicamentos, fortificacion, \
-                                    base_preservativos
+                                    base_preservativos,construir_indicador_1,construir_indicador_2,construir_indicador_3,construir_indicador_4,construir_indicador_5,construir_indicador_6,construir_indicador_7,construir_indicador_8,construir_indicador_9,construir_indicador_10,construir_indicador_11,construir_indicador_12,construir_indicador_13,construir_indicador_14,construir_indicador_15,construir_indicador_16,construir_indicador_17,construir_indicador_18,construir_indicador_19,construir_indicador_20,construir_indicador_21,construir_indicador_22,construir_indicador_23,construir_indicador_24,construir_indicador_25,construir_indicador_33,construir_indicador_34, \
+                                    base_indicadores, base_pym_final,ajustes_adicionales
 
 @contextmanager
 def timer(msg: str):
@@ -76,8 +77,43 @@ with timer("Completo"):
     
     with timer("Perservativos"):
         BASE_PRESERVATIVOS = base_preservativos(BASE_MEDICAMENTOS,base_historica_fecha_tope,BASE_FORTIFICACION)        
+    
+    with timer("indicadores"):
+        indicador1 = construir_indicador_1(BASE_PRESERVATIVOS)
+        indicador2 = construir_indicador_2(BASE_PRESERVATIVOS)
+        indicador3 = construir_indicador_3(BASE_PRESERVATIVOS)
+        indicador4 = construir_indicador_4(BASE_PRESERVATIVOS)
+        indicador5 = construir_indicador_5(BASE_PRESERVATIVOS)
+        indicador6 = construir_indicador_6(BASE_PRESERVATIVOS)
+        indicador7 = construir_indicador_7(BASE_PRESERVATIVOS)
+        indicador8 = construir_indicador_8(BASE_PRESERVATIVOS)
+        indicador9 = construir_indicador_9(BASE_PRESERVATIVOS)
+        indicador10 = construir_indicador_10(BASE_PRESERVATIVOS)
+        indicador11 = construir_indicador_11(BASE_PRESERVATIVOS)
+        indicador12 = construir_indicador_12(BASE_PRESERVATIVOS)
+        indicador13 = construir_indicador_13(BASE_PRESERVATIVOS)
+        indicador14 = construir_indicador_14(BASE_PRESERVATIVOS)
+        indicador15 = construir_indicador_15(BASE_PRESERVATIVOS)
+        indicador16 = construir_indicador_16(BASE_PRESERVATIVOS)
+        indicador17 = construir_indicador_17(BASE_PRESERVATIVOS)
+        indicador18 = construir_indicador_18(BASE_PRESERVATIVOS)
+        indicador19 = construir_indicador_19(BASE_PRESERVATIVOS)
+        indicador20 = construir_indicador_20(BASE_PRESERVATIVOS)
+        indicador21 = construir_indicador_21(BASE_PRESERVATIVOS)
+        indicador22 = construir_indicador_22(BASE_PRESERVATIVOS)
+        indicador23 = construir_indicador_23(BASE_PRESERVATIVOS)
+        indicador24 = construir_indicador_24(BASE_PRESERVATIVOS)
+        indicador25 = construir_indicador_25(BASE_PRESERVATIVOS)
+        indicador33 = construir_indicador_33(BASE_PRESERVATIVOS)
+        indicador34 = construir_indicador_34(BASE_PRESERVATIVOS)
 
+        BASE_INDICADORES = base_indicadores(indicador1, indicador2, indicador3, indicador4, indicador5,indicador6, indicador7, indicador8, indicador9, indicador10,indicador11, indicador12, indicador13, indicador14, indicador15,indicador16, indicador17, indicador18, indicador19, indicador20,indicador21, indicador22, indicador23, indicador24, indicador25,indicador33, indicador34)
 
+    with timer("Base Global con indicadores"):
+        BASE_PYM_FINAL = base_pym_final(BASE_PRESERVATIVOS,BASE_INDICADORES)       
 
+    with timer("Ajustes adicionales"):
+        BASE_PYM_FINAL = ajustes_adicionales(BASE_PYM_FINAL)   
+   
 
 

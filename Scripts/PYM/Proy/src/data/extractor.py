@@ -255,3 +255,15 @@ def _coerce_to_date(expr: pl.Expr, fmt: str = "%Y-%m-%d") -> pl.Expr:
             expr.str.strptime(pl.Date, fmt, strict=False)
         )
     )      
+
+def armonizar_tipos(dfs, forzar_a_int64=("REALIZADAS",)):
+    """Convierte las columnas listadas a Int64 en todos los data‑frames."""
+    resultado = []
+    for df in dfs:
+        exprs = [
+            pl.col(col).cast(pl.Int64, strict=False)   # strict=False → null si no puede
+            for col in forzar_a_int64
+            if col in df.columns and df[col].dtype != pl.Int64
+        ]
+        resultado.append(df.with_columns(exprs) if exprs else df)
+    return resultado

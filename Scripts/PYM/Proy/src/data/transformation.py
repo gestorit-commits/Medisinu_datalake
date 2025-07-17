@@ -2,7 +2,8 @@ import polars as pl
 from typing import Sequence, Dict, Any, Optional, List
 from src.data.extractor import sanitize_cols,drop_unnamed, _build_rango_edad, \
                                 _months_diff,_concat_sorted_unique,read_plantillas_citas, \
-                                _parse_fecha,_parse_ddmmyyyy, _leer_archivos_medicamentos, _coerce_to_date
+                                _parse_fecha,_parse_ddmmyyyy, _leer_archivos_medicamentos, _coerce_to_date, \
+                                armonizar_tipos
                                 
 from dateutil import parser as dt_parser
 from dateutil.relativedelta import relativedelta
@@ -2093,3 +2094,2175 @@ def base_preservativos (BASE_MEDICAMENTOS,BASE_HISTORICA,BASE_PYM_GENERAL) -> pl
     )
     BASE_PYM_GENERAL.write_parquet("BASE_PYM_GENERAL.parquet")
     return BASE_PYM_GENERAL
+
+def construir_indicador_1(BASE_PYM_GENERAL: pl.DataFrame) -> pl.DataFrame:
+    """
+    Devuelve un DataFrame con el INDICADOR 1, una fila por DOCUMENTO
+    (sólo “SI” / “NO”; “NO APLICA” queda fuera)
+    """
+    # ──────────────────────────────── reglas auxiliares ─────────────────────────
+    ESQUEMA_MESES = [2, 3, 6, 7, 8, 9, 10, 11]
+
+    df_ind = (
+        BASE_PYM_GENERAL
+        #Extraer EdadNum (en meses) y flag Tiene_M
+        .with_columns([
+            pl.col("EDAD")
+              .fill_null("")                                      # evita nulos en regex
+              .str.extract(r"(\d+)\s*M$", 1)
+              .cast(pl.Int64, strict=False)
+              .alias("EdadNum"),
+
+            pl.col("EDAD")
+              .fill_null("")
+              .str.contains(r"M$")
+              .alias("Tiene_M"),
+        ])
+        #Bandera población‑objetivo
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "PRIMERA_INFANCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase()
+                   == "ATENCIÓN EN SALUD POR ENFERMERIA") &
+                pl.col("Tiene_M") &
+                (pl.col("EdadNum") < 12)
+            ).alias("PoblacionObjetivo")
+        )
+        #Dentro de esquema
+        .with_columns(
+            (
+                pl.col("PoblacionObjetivo")
+                & pl.col("EdadNum").is_in(ESQUEMA_MESES)
+            ).alias("PoblacionEsquema")
+        )
+        #Atención dentro de esquema
+        .with_columns(
+            (
+                pl.col("PoblacionEsquema") & (pl.col("SE_REALIZO") == "Sí")
+            ).alias("AtencionDentroEsquema")
+        )
+        #INDICADOR_1
+        .with_columns(
+            pl.when(~pl.col("PoblacionEsquema"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("AtencionDentroEsquema"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_1")
+        )
+        #Nos quedamos sólo con SI / NO
+        .filter(pl.col("INDICADOR_1").is_in(["SI", "NO"]))
+    )
+
+    indicador_1 = (
+        df_ind
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("1").alias("INDICADOR"),
+
+            pl.first("EDAD"),
+            pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"),
+            pl.first("CUPS"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            # número de atenciones que cumplen esquema
+            ((pl.col("SE_REALIZO") == "Sí") & pl.col("PoblacionEsquema"))
+                .sum()
+                .alias("REALIZADAS"),
+        ])
+    )
+
+    return indicador_1
+
+def construir_indicador_2(BASE_PYM_GENERAL: pl.DataFrame) -> pl.DataFrame:
+    """
+    Devuelve un DataFrame con el INDICADOR 2 (una fila por DOCUMENTO).
+    Sólo se conservan los casos «SI» o «NO».
+    """
+    CUPS_VALIDOS = (
+    "890201 890301 "
+    "890283 890383 "
+    "890263 890363"
+    ).split()
+    
+    ESQUEMA_MESES = [1, 4, 5]
+
+    df_ind = (
+        BASE_PYM_GENERAL
+
+        #EdadNum & Tiene_M
+        .with_columns([
+            pl.col("EDAD")
+              .fill_null("")
+              .str.extract(r"(\d+)\s*M$", 1)
+              .cast(pl.Int64, strict=False)
+              .alias("EdadNum"),
+
+            pl.col("EDAD")
+              .fill_null("")
+              .str.contains(r"M$")
+              .alias("Tiene_M"),
+        ])
+
+        #Población‑objetivo
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "PRIMERA_INFANCIA") &
+                pl.col("Tiene_M") &
+                (pl.col("EdadNum") < 12)
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Dentro de esquema (CUPS + mes concreto)
+        .with_columns(
+            (
+                pl.col("PoblacionObjetivo") &
+                pl.col("CUPS").is_in(CUPS_VALIDOS) &
+                pl.col("EdadNum").is_in(ESQUEMA_MESES)
+            ).alias("PoblacionEsquema")
+        )
+
+        #Atención dentro del esquema
+        .with_columns(
+            (
+                pl.col("PoblacionEsquema") & (pl.col("SE_REALIZO") == "Sí")
+            ).alias("AtencionDentroEsquema")
+        )
+
+        #INDICADOR_2
+        .with_columns(
+            pl.when(~pl.col("PoblacionEsquema"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("AtencionDentroEsquema"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_2")
+        )
+
+        #Nos quedamos con “SI” / “NO”
+        .filter(pl.col("INDICADOR_2").is_in(["SI", "NO"]))
+    )
+
+    # ─────────── agregación final ───────────
+    indicador_2 = (
+        df_ind
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("2").alias("INDICADOR"),
+
+            pl.first("EDAD"),
+            pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"),
+            pl.first("CUPS"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            # número de atenciones que cumplen el esquema
+            ((pl.col("SE_REALIZO") == "Sí") & pl.col("PoblacionEsquema"))
+                .sum()
+                .alias("REALIZADAS"),
+        ])
+    )
+
+    return indicador_2
+
+def construir_indicador_3(BASE_PYM_GENERAL: pl.DataFrame) -> pl.DataFrame:
+    """
+    Crea el Indicador 3:
+      • Población objetivo → primera infancia 12-60 m, sin novedad, enfermería
+      • Cumple indicador    → ≥ 1 consulta válida en alguno de los rangos:
+          18-23 m  | 30-35 m | 48-59 m
+    Devuelve un DataFrame (una fila por DOCUMENTO) con «SI» / «NO».
+    """
+
+    indicador_3 = (
+        BASE_PYM_GENERAL
+
+        #EdadMeses  ────────────────────────────────────────────────────
+        .with_columns([
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(pl.col("EDAD").str.replace(" M", "").cast(pl.Int64, strict=False))
+              .otherwise(pl.col("EDAD").cast(pl.Int64, strict=False) * 12)
+              .alias("EdadMeses")
+        ])
+
+        #Población objetivo  ───────────────────────────────────────────
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "PRIMERA_INFANCIA") &
+                (pl.col("EdadMeses").is_between(12, 60, closed="both")) &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == "ATENCIÓN EN SALUD POR ENFERMERIA")
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Consulta válida  ──────────────────────────────────────────────
+        .with_columns(
+            ((pl.col("SE_REALIZO") == "Sí")).alias("ConsultaValida")
+        )
+
+        #Rangos  ────────────────────────────────────────────────────────
+        .with_columns([
+            ((pl.col("ConsultaValida") & pl.col("EdadMeses").is_between(18, 23)).cast(pl.Int8)).alias("R1"),
+            ((pl.col("ConsultaValida") & pl.col("EdadMeses").is_between(30, 35)).cast(pl.Int8)).alias("R2"),
+            ((pl.col("ConsultaValida") & pl.col("EdadMeses").is_between(48, 59)).cast(pl.Int8)).alias("R3"),
+        ])
+
+        #Agrupamos por DOCUMENTO  ───────────────────────────────────────
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("3").alias("INDICADOR"),
+
+            pl.first("EDAD"),                    
+            pl.first("CURSO_VIDA"),
+            pl.first("CUPS").alias("CUPS"),
+            pl.first("NOMBRE_TECNOLOGIA"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            # flags rangos
+            pl.col("R1").sum().alias("Rango1"),
+            pl.col("R2").sum().alias("Rango2"),
+            pl.col("R3").sum().alias("Rango3"),
+
+            # población objetivo (SI si aparece al menos una fila que cumpla)
+            pl.col("PoblacionObjetivo").any().alias("PoblacionObjetivo"),
+        ])
+
+        #Indicador y realizadas  ────────────────────────────────────────
+        .with_columns([
+            (pl.col("Rango1") + pl.col("Rango2") + pl.col("Rango3")).alias("REALIZADAS"),
+            (
+                pl.when(~pl.col("PoblacionObjetivo"))
+                  .then(pl.lit("NO APLICA"))
+                  .when((pl.col("Rango1") >= 1) | (pl.col("Rango2") >= 1) | (pl.col("Rango3") >= 1))
+                  .then(pl.lit("SI"))
+                  .otherwise(pl.lit("NO"))
+            ).alias("INDICADOR_3")
+        ])
+
+        #Sólo «SI» / «NO»  ─────────────────────────────────────────────
+        .filter(pl.col("INDICADOR_3").is_in(["SI", "NO"]))
+
+        #Columnas finales
+        .select([
+            "DOCUMENTO","INDICADOR",
+            "EDAD","CURSO_VIDA","CUPS","NOMBRE_TECNOLOGIA","SEXO","ZONA",
+            "TIPO_DOCUMENTO","REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        ])
+    )
+
+    return indicador_3
+
+def construir_indicador_4(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 4 (Puericultura con Medicina General   primera infancia 12-60m).
+
+    Requisitos de cumplimiento: ≥ 1 consulta válida (Primera vez / Control) en
+    cualquiera de los rangos de edad (meses):
+        • 12 - 18 • 24-29• 36-47• 60-71
+    Devuelve un DataFrame con una fila por `DOCUMENTO`
+    y columnas.
+    """
+    TIPOS_VALIDOS = ("Primera vez", "Control")
+
+    indicador_4 = (
+        base_pym_general
+
+        #EdadMeses -----------------------------------------------------
+        .with_columns(
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(pl.col("EDAD").str.replace(" M", "").cast(pl.Int64, strict=False))
+              .otherwise(pl.col("EDAD").cast(pl.Int64, strict=False) * 12)
+              .alias("EdadMeses")
+        )
+
+        #Población‑objetivo -------------------------------------------
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "PRIMERA_INFANCIA") &
+                pl.col("EdadMeses").is_between(12, 60, closed="both") &
+                (pl.col("NOMBRE_TECNOLOGIA")
+                     .str.to_uppercase()
+                     == "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA")
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Consulta válida ----------------------------------------------
+        .with_columns(
+            (
+                (pl.col("SE_REALIZO") == "Sí") &
+                (pl.col("TIPO_CITA").is_in(TIPOS_VALIDOS))
+            ).alias("ConsultaValida")
+        )
+
+        #Marcamos rangos de edad --------------------------------------
+        .with_columns([
+            ((pl.col("ConsultaValida")
+              & pl.col("EdadMeses").is_between(12, 18))).cast(pl.Int8).alias("R1"),
+            ((pl.col("ConsultaValida")
+              & pl.col("EdadMeses").is_between(24, 29))).cast(pl.Int8).alias("R2"),
+            ((pl.col("ConsultaValida")
+              & pl.col("EdadMeses").is_between(36, 47))).cast(pl.Int8).alias("R3"),
+            ((pl.col("ConsultaValida")
+              & pl.col("EdadMeses").is_between(60, 71))).cast(pl.Int8).alias("R4"),
+        ])
+
+        #Agrupación por DOCUMENTO --------------------------------------
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.first("EDAD"),                  
+            pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA").alias("NOMBRE_TECNOLOGIA"),
+            pl.first("CUPS"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            pl.col("PoblacionObjetivo").any().alias("PoblacionObjetivo"),
+
+            pl.col("R1").sum().alias("Rango1"),
+            pl.col("R2").sum().alias("Rango2"),
+            pl.col("R3").sum().alias("Rango3"),
+            pl.col("R4").sum().alias("Rango4"),
+        ])
+
+        #Cumplimiento & salidas ----------------------------------------
+        .with_columns([
+            (pl.col("Rango1") + pl.col("Rango2") + pl.col("Rango3") + pl.col("Rango4"))
+                .alias("REALIZADAS"),
+
+            (
+                pl.when(~pl.col("PoblacionObjetivo"))
+                  .then(pl.lit("NO APLICA"))
+                  .when(
+                      (pl.col("Rango1") >= 1)
+                      | (pl.col("Rango2") >= 1)
+                      | (pl.col("Rango3") >= 1)
+                      | (pl.col("Rango4") >= 1)
+                  )
+                  .then(pl.lit("SI"))
+                  .otherwise(pl.lit("NO"))
+            ).alias("INDICADOR_4")
+        ])
+
+        # Filtrar sólo SI / NO -----------------------------------------
+        .filter(pl.col("INDICADOR_4").is_in(["SI", "NO"]))
+
+        #Añadir etiqueta de indicador ----------------------------------
+        .with_columns(pl.lit("4").alias("INDICADOR"))
+
+        #Seleccionar columnas finales ----------------------------------
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN",
+            "FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_4
+
+def construir_indicador_5(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    
+    TECNO_MG = "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA"
+
+    indicador_5 = (
+        base_pym_general
+
+        #Flags y columnas auxiliares -----------------------------------
+        .with_columns([
+            pl.col("EDAD").str.contains(r"M$").alias("Tiene_M"),
+            # EdadAnios sólo si no lleva “M”
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(None)
+              .otherwise(pl.col("EDAD").cast(pl.Float64, strict=False))
+              .alias("EdadAnios")
+        ])
+
+        #Población‑objetivo -------------------------------------------
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "INFANCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MG) &
+                (~pl.col("Tiene_M")) &
+                pl.col("EdadAnios").is_between(6, 12, closed="left")   # 6 ≤ edad < 12
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Consulta válida ----------------------------------------------
+        .with_columns(
+            (
+                (pl.col("SE_REALIZO") == "Sí") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MG)
+            ).alias("ConsultaValida")
+        )
+
+        #Agrupación ----------------------------------------------------
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.first("EDAD"),
+            pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA").alias("NOMBRE_TECNOLOGIA"),
+            pl.first("CUPS"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            pl.col("PoblacionObjetivo").any().alias("PoblacionObjetivo"),
+
+            # REALIZADAS: al menos una consulta válida dentro de población objetivo
+            (pl.col("ConsultaValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Cumplimiento --------------------------------------------------
+        .with_columns(
+            (pl.col("REALIZADAS") >= 1).alias("CumpleIndicador")
+        )
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("CumpleIndicador"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_5")
+        )
+
+        #Mantener sólo SI / NO y rotular --------------------------------
+        .filter(pl.col("INDICADOR_5").is_in(["SI", "NO"]))
+        .with_columns(pl.lit("5").alias("INDICADOR"))
+
+        #Selección final ----------------------------------------------
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_5
+
+def construir_indicador_6(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """ 
+    Indicador 6:
+      • Población objetivo: Adolescencia (12-17 años), curso-vida ADOLESCENCIA,
+        novedad NO, tecnología MG/Pediatría.
+      • Cumple si tiene ≥ 1 valoración válida (SE_REALIZO = “Sí”).
+    """
+    TECNO_MG = "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA"
+
+    indicador_6 = (
+        base_pym_general
+
+        #Columnas auxiliares -------------------------------------------------
+        .with_columns([
+            # Edad en años (solo si EDAD no termina en “M”)
+            (~pl.col("EDAD").str.contains(r"M$")).alias("EsEdadEnAnios"),
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(None)
+              .otherwise(pl.col("EDAD").cast(pl.Float64, strict=False))
+              .alias("EdadAnios"),
+        ])
+
+        #Población objetivo --------------------------------------------------
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "ADOLESCENCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MG) &
+                pl.col("EsEdadEnAnios") &
+                pl.col("EdadAnios").is_between(12, 18, closed="left")
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Valoración válida ---------------------------------------------------
+        .with_columns(
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MG) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        )
+
+        #Cumplimiento y rotulación -------------------------------------------
+        .with_columns(
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .alias("CumpleIndicador")
+        )
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("CumpleIndicador"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_6")
+        )
+
+        #Filtrar solo SI / NO ------------------------------------------------
+        .filter(pl.col("INDICADOR_6").is_in(["SI", "NO"]))
+
+        #Agrupar por documento ----------------------------------------------
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("6").alias("INDICADOR"),
+            pl.first("EDAD"),
+            pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"),
+            pl.first("CUPS"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            # número de atenciones válidas dentro de la población objetivo
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Selección final ------------------------------------------------------
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_6
+
+def construir_indicador_7(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 7:
+      • Población objetivo: Adolescencia (12-17 años), curso-vida ADOLESCENCIA,
+        novedad NO, tecnología Enfermería.
+      • Cumple si tiene ≥ 1 valoración válida (SE_REALIZO = “Sí”).
+    """
+    TECNO_ENF = "ATENCIÓN EN SALUD POR ENFERMERIA"
+
+    indicador_7 = (
+        base_pym_general
+
+        #columnas auxiliares
+        .with_columns([
+            (~pl.col("EDAD").str.contains(r"M$")).alias("EsEdadEnAnios"),
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(None)
+              .otherwise(pl.col("EDAD").cast(pl.Float64, strict=False))
+              .alias("EdadAnios"),
+        ])
+
+        #Población objetivo
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "ADOLESCENCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ENF) &
+                pl.col("EsEdadEnAnios") &
+                pl.col("EdadAnios").is_between(12, 18, closed="left")
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Valoración válida
+        .with_columns(
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ENF) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        )
+
+        #Cumplimiento / etiqueta
+        .with_columns(
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .alias("CumpleIndicador")              
+              )
+              
+        .with_columns([     
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("CumpleIndicador"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_7")
+        ])
+
+        #Filtrar sólo SI / NO
+        .filter(pl.col("INDICADOR_7").is_in(["SI", "NO"]))
+
+        #Agrupación
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("7").alias("INDICADOR"),
+            pl.first("EDAD"),
+            pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"),
+            pl.first("CUPS"),
+            pl.first("SEXO"),
+            pl.first("ZONA"),
+            pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"),
+            pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Selección final (mismo orden que en R)
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_7
+
+TECNO_MED = "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA"
+
+def construir_indicador_8(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 8:
+      • Población objetivo ─ juventud (18-27 años):
+          - novedad = NO  
+          - curso-vida = JUVENTUD  
+          - tecnología = Medicina General / Pediatría  
+      • Cumple si, dentro de la población objetivo, existe ≥ 1 valoración válida
+        (SE_REALIZO = “Sí”, misma tecnología).
+    """
+
+    indicador_8 = (
+        base_pym_general
+
+        #Columnas auxiliares
+        .with_columns([
+            (~pl.col("EDAD").str.contains(r"M$")).alias("EsEdadEnAnios"),
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(None)                                     
+              .otherwise(pl.col("EDAD").cast(pl.Float64, strict=False))
+              .alias("EdadAnios"),
+        ])
+
+        #Población objetivo
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "JUVENTUD") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MED) &
+                pl.col("EsEdadEnAnios") &
+                pl.col("EdadAnios").is_between(18, 28, closed="left")
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Valoración válida
+        .with_columns(
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MED) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        )
+
+        #Etiqueta SI / NO / NO APLICA
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_8")
+        )
+        .filter(pl.col("INDICADOR_8").is_in(["SI", "NO"]))
+
+        #Agrupación por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("8").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Orden de columnas igual al script R
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN",
+            "FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_8
+
+
+
+def construir_indicador_9(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 9:
+      • Población objetivo ─ adultez (29-59 años):
+          - novedad = NO  
+          - curso-vida = ADULTEZ  
+          - tecnología = Medicina General / Pediatría  
+          - edad en años 29-59 (29 ≤ edad < 60)  
+      • Cumple si se realizó ≥ 1 valoración válida de la misma tecnología.
+    """
+
+    indicador_9 = (
+        base_pym_general
+
+        #Detectar edad en años y convertir
+        .with_columns([
+            (~pl.col("EDAD").str.contains(r"M$")).alias("EsEdadEnAnios"),
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(None)
+              .otherwise(pl.col("EDAD").cast(pl.Float64, strict=False))
+              .alias("EdadAnios"),
+        ])
+
+        #Población objetivo
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "ADULTEZ") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MED) &
+                pl.col("EsEdadEnAnios") &
+                pl.col("EdadAnios").is_between(29, 60, closed="left")
+            ).alias("PoblacionObjetivo")
+        )
+
+        #Valoración válida
+        .with_columns(
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MED) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        )
+
+        #Etiqueta SI / NO / NO APLICA
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_9")
+        )
+        .filter(pl.col("INDICADOR_9").is_in(["SI", "NO"]))
+
+        #Agrupar por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("9").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN",
+            "FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_9
+
+def construir_indicador_10(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 10-atención Medicina General/Pediatría en población de VEJEZ (≥ 60 años).
+    """
+
+    indicador_10 = (
+        base_pym_general
+
+        #detectar edad en años
+        .with_columns([
+            (~pl.col("EDAD").str.contains(r"M$")).alias("EsEdadEnAnios"),
+            pl.when(pl.col("EDAD").str.contains(r"M$"))
+              .then(None)
+              .otherwise(pl.col("EDAD").cast(pl.Float64, strict=False))
+              .alias("EdadAnios"),
+        ])
+
+        #población objetivo
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "VEJEZ") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MED) &
+                pl.col("EsEdadEnAnios") &
+                (pl.col("EdadAnios") >= 60)
+            ).alias("PoblacionObjetivo")
+        )
+
+        #valoración válida
+        .with_columns(
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MED) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        )
+
+        #etiqueta SI / NO / NO APLICA
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_10")
+        )
+        .filter(pl.col("INDICADOR_10").is_in(["SI", "NO"]))
+
+        #agrupar por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("10").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_10
+
+TECNO_ODONTO = "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA"
+
+def construir_indicador_11(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 11-atención odontológica en población de primera infancia.
+    """
+    indicador_11 = (
+        base_pym_general
+
+        #banderas de población y valoración
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "PRIMERA_INFANCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #evaluar indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_11")
+        )
+        .filter(pl.col("INDICADOR_11").is_in(["SI", "NO"]))   # descarta “NO APLICA”
+
+        #agrupar por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("11").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"), pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"), pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_11
+
+def construir_indicador_12(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 12-valoración odontológica en población Infancia (6-11  años).
+    """
+    indicador_12 = (
+        base_pym_general
+
+        #banderas de población y valoración
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "INFANCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #evaluar indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_12")
+        )
+        .filter(pl.col("INDICADOR_12").is_in(["SI", "NO"]))   # descarta “NO APLICA”
+
+        #agrupar por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("12").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"), pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"), pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_12
+
+def construir_indicador_13(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 13-valoración odontológica en población Adolescencia.
+    """
+    indicador_13 = (
+        base_pym_general
+
+        #banderas de inclusión y de valoración válida
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "ADOLESCENCIA") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #marcar indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_13")
+        )
+        .filter(pl.col("INDICADOR_13").is_in(["SI", "NO"]))   # descarta “NO APLICA”
+
+        #agrupar por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("13").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"), pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"), pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #orden final
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_13
+
+def construir_indicador_14(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 14-consultas odontológicas en Juventud (18-28 años).
+    """
+    indicador_14 = (
+        base_pym_general
+
+        #Añadir flags
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "JUVENTUD") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #Etiquetar indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_14")
+        )
+        .filter(pl.col("INDICADOR_14").is_in(["SI", "NO"]))   # descarta “NO APLICA”
+
+        #Agrupar por paciente
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("14").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"), pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"), pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Orden final
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+    return indicador_14
+
+def construir_indicador_15(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 15-consultas odontológicas en Adultez (29-59 años).
+    (La lógica de rango de edad está en la población objetivo
+     que ya filtra ADULTEZ .)
+    """
+    indicador_15 = (
+        base_pym_general
+
+        #Flags de población y consulta válida
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "ADULTEZ") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #Etiquetar indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_15")
+        )
+        .filter(pl.col("INDICADOR_15").is_in(["SI", "NO"]))   # descarta “NO APLICA”
+
+        #Agregar por DOCUMENTO
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("15").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"), pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"), pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #columnas y orden final (idéntico al script R)
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+    return indicador_15
+
+def construir_indicador_16(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 16-consultas odontológicas en Vejez (≥ 60 años).
+    """
+    indicador_16 = (
+        base_pym_general
+
+        #Flags de población y consulta válida
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "VEJEZ") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #Etiquetar el indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo")).then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_16")
+        )
+        .filter(pl.col("INDICADOR_16").is_in(["SI", "NO"]))   # quitamos “NO APLICA”
+
+        #Agregar por DOCUMENTO
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("16").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"), pl.first("FECHA_INGRESO"),
+            pl.first("FECHA_FIN"), pl.first("FECHA_NACIMIENTO"),
+            (pl.col("EsValoracionValida") & pl.col("PoblacionObjetivo")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Columnas finales
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL",
+            "frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+    return indicador_16
+
+TECNO_MICRONUTRIENTES = "SUPLEMENTACIÓN CON MICRONUTRIENTES"
+
+def construir_indicador_17(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    indicador_17 = (
+        base_pym_general
+
+        #Crear solo EDAD_MESES
+        .with_columns(
+            pl.when(pl.col("EDAD").str.contains("M"))
+              .then(pl.col("EDAD").str.replace(" M", "").cast(pl.Int32, strict=False))
+              .otherwise(pl.col("EDAD").cast(pl.Int32, strict=False) * 12)
+              .alias("EDAD_MESES")
+        )
+
+        #Flags que dependen de EDAD_MESES
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("CURSO_VIDA").str.to_uppercase() == "PRIMERA_INFANCIA") &
+                (pl.col("EDAD_MESES").is_between(6, 23, closed="both")) &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MICRONUTRIENTES)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_MICRONUTRIENTES) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida")
+        ])
+
+        #Etiqueta del indicador (usando pl.lit en cada rama)
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_17")
+        )
+
+        #Filtrar a “SI / NO” y agregar por paciente
+        .filter(pl.col("INDICADOR_17").is_in(["SI", "NO"]))
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("17").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Selección final en el orden requerido
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO",
+            "REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_17
+
+TECNO_VPH = "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (ADN VPH )"
+
+def construir_indicador_18(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 18-tamizaje de cuello uterino con ADN-VPH
+    (mujeres 30-65 años, sin novedad).
+    """
+    indicador_18 = (
+        base_pym_general
+
+        .with_columns([
+            (~pl.col("EDAD").str.contains("M")).alias("EsEdadEnAnios"),
+            pl.when(~pl.col("EDAD").str.contains("M"))
+              .then(pl.col("EDAD").cast(pl.Int32, strict=False))
+              .otherwise(pl.lit(None, dtype=pl.Int32))
+              .alias("EdadAnios"),
+        ])
+
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("SEXO").str.to_uppercase() == "F") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_VPH) &
+                pl.col("EsEdadEnAnios") &
+                pl.col("EdadAnios").is_between(30, 65, closed="both")
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_VPH) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida"),
+        ])
+
+        #Etiqueta del indicador
+        .with_columns([
+            (
+                pl.when(~pl.col("PoblacionObjetivo"))
+                  .then(pl.lit("NO APLICA"))
+                  .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+                  .then(pl.lit("SI"))
+                  .otherwise(pl.lit("NO"))
+            ).alias("INDICADOR_18")
+        ])
+
+        #Filtramos a “SI” y “NO”
+        .filter(pl.col("INDICADOR_18").is_in(["SI", "NO"]))
+
+        #Agregamos por DOCUMENTO
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("18").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            # total de atenciones que cuentan para el indicador
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO",
+            "REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_18
+
+TECNO_COLON = "TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES"
+
+def construir_indicador_19(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 19-tamizaje de cáncer de colon (50-75 años)
+    """
+    indicador_19 = (
+        base_pym_general
+
+        #Columnas auxiliares
+        .with_columns([
+            # ¿Edad expresada en años?
+            (~pl.col("EDAD").str.contains("M")).alias("EsEdadEnAnios"),
+
+            # Edad numérica en años (solo si aplica)
+            pl.when(~pl.col("EDAD").str.contains("M"))
+              .then(pl.col("EDAD").cast(pl.Int32, strict=False))
+              .otherwise(pl.lit(None, dtype=pl.Int32))
+              .alias("EdadAnios"),
+            ])
+        .with_columns([
+            # Población Objetivo
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_COLON) &
+                pl.col("EsEdadEnAnios") &
+                pl.col("EdadAnios").is_between(50, 75, closed="both")
+            ).alias("PoblacionObjetivo"),
+
+            # Atención válida
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_COLON) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida"),
+        ])
+
+        #Etiqueta del indicador
+        .with_columns([
+            (
+                pl.when(~pl.col("PoblacionObjetivo"))
+                  .then(pl.lit("NO APLICA"))
+                  .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+                  .then(pl.lit("SI"))
+                  .otherwise(pl.lit("NO"))
+            ).alias("INDICADOR_19")
+        ])
+
+        #Filtrar “SI” y “NO”
+        .filter(pl.col("INDICADOR_19").is_in(["SI", "NO"]))
+
+        #Agrupar por DOCUMENTO
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("19").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            # Total de atenciones que cuentan
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO",
+            "REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_19
+
+TECNO_PROSTATA = "TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)"
+
+def construir_indicador_20(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 20-tamizaje de cáncer de próstata (hombres ≥ 50 años)
+    """
+    indicador_20 = (
+        base_pym_general
+
+        #Columnas auxiliares
+        .with_columns([
+            (~pl.col("EDAD").str.contains("M")).alias("EsEdadEnAnios"),
+
+            pl.when(~pl.col("EDAD").str.contains("M"))
+              .then(pl.col("EDAD").cast(pl.Int32, strict=False))
+              .otherwise(pl.lit(None, dtype=pl.Int32))
+              .alias("EdadAnios"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("SEXO").str.to_uppercase() == "M") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_PROSTATA) &
+                pl.col("EsEdadEnAnios") &
+                (pl.col("EdadAnios") >= 50)
+            ).alias("PoblacionObjetivo"),
+
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_PROSTATA) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida"),
+        ])
+
+        #Etiqueta del indicador
+        .with_columns([
+            (
+                pl.when(~pl.col("PoblacionObjetivo"))
+                  .then(pl.lit("NO APLICA"))
+                  .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+                  .then(pl.lit("SI"))
+                  .otherwise(pl.lit("NO"))
+            ).alias("INDICADOR_20")
+        ])
+
+        #Filtrar “SI” y “NO”
+        .filter(pl.col("INDICADOR_20").is_in(["SI", "NO"]))
+
+        #Agrupar por documento
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("20").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO",
+            "REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_20
+
+TECNO_LACTANCIA = (
+    "ATENCIÓN POR PROFESIONAL DE ENFERMERÍA, MEDICINA GENERAL O NUTRICIÓN "
+    "PARA LA PROMOCIÓN Y APOYO DE LA LACTANCIA MATERNA"
+).upper()
+
+def construir_indicador_21(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 21-Promoción y apoyo a la lactancia materna (mujeres)
+    """
+    indicador_21 = (
+        base_pym_general
+
+        #Columnas auxiliares y reglas
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("SEXO").str.to_uppercase() == "F") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_LACTANCIA)
+            ).alias("PoblacionObjetivo"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_LACTANCIA) &
+                (pl.col("SE_REALIZO") == "Sí")
+            ).alias("EsValoracionValida"),
+        ])
+
+        #Etiqueta del indicador (usa pl.lit en todas las ramas)
+        .with_columns([
+            (
+                pl.when(~pl.col("PoblacionObjetivo"))
+                  .then(pl.lit("NO APLICA"))
+                  .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+                  .then(pl.lit("SI"))
+                  .otherwise(pl.lit("NO"))
+            ).alias("INDICADOR_21")
+        ])
+
+        #Filtrar “SI” y “NO”
+        .filter(pl.col("INDICADOR_21").is_in(["SI", "NO"]))
+
+        #Agrupar y resumir
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("21").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("REGIONAL"), pl.first("frecuencia_meses"),
+            pl.first("EDAD_QUE_TUVO"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        #Reordenar columnas según el script R
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA",
+            "NOMBRE_TECNOLOGIA","CUPS","SEXO","ZONA","TIPO_DOCUMENTO",
+            "REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_21
+
+TECNO_PROFILAX = "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA"
+
+def construir_indicador_22(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 22-Profilaxis y remoción de placa (1-17 años).
+    """
+
+    indicador_22 = (
+        base_pym_general
+
+        #Columnas auxiliares
+    .with_columns([
+            # ¿Contiene sufijo M (meses)?
+            pl.col("EDAD").str.contains(r"M$", literal=False).alias("TieneM"),
+
+            # DÍGITOS puros de EDAD  → 128 → Int32 (null si no hay)
+            pl.col("EDAD")
+            .str.replace_all(r"[^\d]", "")        # deja sólo números
+            .cast(pl.Int32, strict=False)
+            .alias("EdadNum")
+        ])
+        .with_columns([
+            # EdadMeses:  si tiene “M” usamos tal cual; si no, años*12
+            pl.when(pl.col("TieneM"))
+            .then(pl.col("EdadNum"))              # ya está en meses
+            .otherwise(pl.col("EdadNum") * 12)    # convertir años → meses
+            .alias("EdadMeses")
+        ])
+
+        .with_columns([
+            # Población objetivo
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_ODONTO) &
+                (pl.col("EdadMeses") >= 12) & (pl.col("EdadMeses") <= 204)     # 1‑17 años
+            ).alias("PoblacionObjetivo"),
+        ])
+        .with_columns([
+            # Valoración válida
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_PROFILAX) &
+                (pl.col("SE_REALIZO").str.to_uppercase() == "SÍ")
+            ).alias("EsValoracionValida"),
+        ])
+
+        #Etiqueta de estado del indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_22")
+        )
+
+        #Conservar solo SI / NO
+        .filter(pl.col("INDICADOR_22").is_in(["SI", "NO"]))
+
+        #Agrupar por DOCUMENTO
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("22").alias("INDICADOR"),
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("frecuencia_meses"), pl.first("EDAD_QUE_TUVO"),
+            pl.first("REGIONAL"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            # Total de atenciones válidas dentro de la población objetivo
+            (
+                (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+            ).sum().alias("REALIZADAS"),
+        ])
+
+        #Ordenar columnas tal como en R
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_22
+
+TECNO_FLUOR = "APLICACIÓN DE FLÚOR DE FORMA TÓPICA (BARNIZ O GEL)"
+
+def construir_indicador_23(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 23-Aplicación tópica de flúor en niños de 6-11 años.
+    """
+
+    indicador_23 = (
+        base_pym_general
+
+        .with_columns([
+            # ¿La edad viene expresada en meses?  (cualquier variante “…M”)
+            pl.col("EDAD").str.contains(r"M$", literal=False).alias("TieneM"),
+
+            # Edad numérica en años  ── solo si *no* tiene sufijo M
+            pl.when(pl.col("EDAD").str.contains(r"M$", literal=False))
+            .then(pl.lit(None, dtype=pl.Float64))                 # conserva dtype Float64
+            .otherwise(
+                pl.col("EDAD")
+                    .str.replace_all(r"[^\d]", "")                  # quitar letras, espacios, etc.
+                    .cast(pl.Float64, strict=False)                 # «30»→30.0, vacío→null
+            )
+            .alias("EdadAnios"),
+        ])
+        .with_columns([
+            # Población objetivo: 6‑11 años, novedad NO, tecnología flúor
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_FLUOR) &
+                (~pl.col("TieneM")) &
+                (pl.col("EdadAnios") >= 6) & (pl.col("EdadAnios") < 12)
+            ).alias("PoblacionObjetivo"),
+        ])
+        .with_columns([
+            # Valoración válida: la misma tecnología y se realizó
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_FLUOR) &
+                (pl.col("SE_REALIZO").str.to_uppercase() == "SÍ")
+            ).alias("EsValoracionValida"),
+        ])
+
+        #Etiqueta del indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_23")
+        )
+
+        #Conservar solo SI / NO
+        .filter(pl.col("INDICADOR_23").is_in(["SI", "NO"]))
+
+        #Agrupar y resumir
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("23").alias("INDICADOR"),
+
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("frecuencia_meses"), pl.first("EDAD_QUE_TUVO"),
+            pl.first("REGIONAL"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            # Conteo de atenciones válidas en la población objetivo
+            (
+                (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+            ).sum().alias("REALIZADAS"),
+        ])
+
+        #Orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses","EDAD_QUE_TUVO",
+            "FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO","REALIZADAS"
+        )
+    )
+
+    return indicador_23
+
+TECNO_COLESTEROL = "COLESTEROL TOTAL"
+
+def construir_indicador_24(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 24-Detección de colesterol total en adultos de 29-59 años.
+    """
+
+    indicador_24 = (
+        base_pym_general
+
+        .with_columns([
+            # ¿La edad viene expresada en meses?  (cualquier variante “…M”)
+            pl.col("EDAD").str.contains(r"M$", literal=False).alias("TieneM"),
+
+            # Edad numérica en años  ── solo si *no* tiene sufijo M
+            pl.when(pl.col("EDAD").str.contains(r"M$", literal=False))
+            .then(pl.lit(None, dtype=pl.Float64))                 # conserva dtype Float64
+            .otherwise(
+                pl.col("EDAD")
+                    .str.replace_all(r"[^\d]", "")                  # quitar letras, espacios, etc.
+                    .cast(pl.Float64, strict=False)                 # «30»→30.0, vacío→null
+            )
+            .alias("EdadAnios"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_COLESTEROL) &
+                (~pl.col("TieneM")) &
+                (pl.col("EdadAnios") >= 29) & (pl.col("EdadAnios") <= 59)
+            ).alias("PoblacionObjetivo"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_COLESTEROL) &
+                (pl.col("SE_REALIZO").str.to_uppercase() == "SÍ")
+            ).alias("EsValoracionValida"),
+        ])
+
+        # Etiqueta del indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_24")
+        )
+
+        # Conservar solo SI / NO
+        .filter(pl.col("INDICADOR_24").is_in(["SI", "NO"]))
+
+        # Agrupar y resumir
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("24").alias("INDICADOR"),
+
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("frecuencia_meses"), pl.first("EDAD_QUE_TUVO"),
+            pl.first("REGIONAL"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        # Orden final de columnas
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_24
+
+def construir_indicador_25(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 25-Tamizaje ADN-VPH en mujeres de 25-65años.
+    """
+
+    indicador_25 = (
+        base_pym_general
+
+        .with_columns([
+            # ¿La edad viene expresada en meses?  (cualquier variante “…M”)
+            pl.col("EDAD").str.contains(r"M$", literal=False).alias("TieneM"),
+
+            # Edad numérica en años  ── solo si *no* tiene sufijo M
+            pl.when(pl.col("EDAD").str.contains(r"M$", literal=False))
+            .then(pl.lit(None, dtype=pl.Float64))                 # conserva dtype Float64
+            .otherwise(
+                pl.col("EDAD")
+                    .str.replace_all(r"[^\d]", "")                  # quitar letras, espacios, etc.
+                    .cast(pl.Float64, strict=False)                 # «30»→30.0, vacío→null
+            )
+            .alias("EdadAnios"),
+        ])
+
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("SEXO").str.to_uppercase() == "F") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_VPH) &
+                (~pl.col("TieneM")) &
+                (pl.col("EdadAnios") >= 25) & (pl.col("EdadAnios") <= 65)
+            ).alias("PoblacionObjetivo"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_VPH) &
+                (pl.col("SE_REALIZO").str.to_uppercase() == "SÍ")
+            ).alias("EsValoracionValida"),
+        ])
+
+        # Etiquetado del indicador
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_25")
+        )
+
+        # Conservar solo casos SI / NO
+        .filter(pl.col("INDICADOR_25").is_in(["SI", "NO"]))
+
+        # Agrupar y consolidar
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("25").alias("INDICADOR"),
+
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("frecuencia_meses"), pl.first("EDAD_QUE_TUVO"),
+            pl.first("REGIONAL"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        # Orden final
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_25
+
+TECNO_AC = "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN"
+
+def construir_indicador_33(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 33-Consejería anticoncepción en mujeres 15-49 años.
+    """
+
+    indicador_33 = (
+        base_pym_general
+        .with_columns([
+            # ¿La edad viene expresada en meses?  (cualquier variante “…M”)
+            pl.col("EDAD").str.contains(r"M$", literal=False).alias("TieneM"),
+
+            # Edad numérica en años  ── solo si *no* tiene sufijo M
+            pl.when(pl.col("EDAD").str.contains(r"M$", literal=False))
+            .then(pl.lit(None, dtype=pl.Float64))                 # conserva dtype Float64
+            .otherwise(
+                pl.col("EDAD")
+                    .str.replace_all(r"[^\d]", "")                  # quitar letras, espacios, etc.
+                    .cast(pl.Float64, strict=False)                 # «30»→30.0, vacío→null
+            )
+            .alias("EdadAnios"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("SEXO").str.to_uppercase() == "F") &
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_AC) &
+                (~pl.col("TieneM")) &
+                (pl.col("EdadAnios") >= 15) & (pl.col("EdadAnios") <= 49)
+            ).alias("PoblacionObjetivo"),
+        ])
+        .with_columns([
+            (
+                (pl.col("NOMBRE_TECNOLOGIA").str.to_uppercase() == TECNO_AC) &
+                (pl.col("SE_REALIZO").str.to_uppercase() == "SÍ")
+            ).alias("EsValoracionValida"),
+        ])
+
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_33")
+        )
+
+        .filter(pl.col("INDICADOR_33").is_in(["SI", "NO"]))
+
+        .group_by("DOCUMENTO")
+        .agg([
+            pl.lit("33").alias("INDICADOR"),
+
+            pl.first("EDAD"), pl.first("CURSO_VIDA"),
+            pl.first("NOMBRE_TECNOLOGIA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("frecuencia_meses"), pl.first("EDAD_QUE_TUVO"),
+            pl.first("REGIONAL"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_33
+
+TECNO_AC_CTRL = "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN - CONTROL"
+TECNO_VALIDAS = [TECNO_AC, TECNO_AC_CTRL]
+
+def construir_indicador_34(base_pym_general: pl.DataFrame) -> pl.DataFrame:
+    """
+    Indicador 34-Seguimiento/Control anticoncepción en mujeres 15-49 años.
+    """
+
+    indicador_34 = (
+        base_pym_general
+        .with_columns([
+            # ¿La edad viene expresada en meses?  (cualquier variante “…M”)
+            pl.col("EDAD").str.contains(r"M$", literal=False).alias("TieneM"),
+
+            # Edad numérica en años  ── solo si *no* tiene sufijo M
+            pl.when(pl.col("EDAD").str.contains(r"M$", literal=False))
+            .then(pl.lit(None, dtype=pl.Float64))                 # conserva dtype Float64
+            .otherwise(
+                pl.col("EDAD")
+                    .str.replace_all(r"[^\d]", "")                  # quitar letras, espacios, etc.
+                    .cast(pl.Float64, strict=False)                 # «30»→30.0, vacío→null
+            )
+            .alias("EdadAnios"),
+        ])
+        .with_columns([
+            pl.col("NOMBRE_TECNOLOGIA")
+              .str.to_uppercase()
+              .is_in([t.upper() for t in TECNO_VALIDAS])
+              .alias("EsTecnologiaValida"),
+        ])
+
+        .with_columns(
+            (
+                (pl.col("NOVEDAD").str.to_uppercase() == "NO") &
+                (pl.col("SEXO").str.to_uppercase() == "F") &
+                (pl.col("EsTecnologiaValida")) &
+                (~pl.col("TieneM")) &
+                (pl.col("EdadAnios") >= 15) & (pl.col("EdadAnios") <= 49)
+            ).alias("PoblacionObjetivo"),)
+        .with_columns(
+            (
+                pl.col("EsTecnologiaValida") &
+                (pl.col("SE_REALIZO").str.to_uppercase() == "SÍ")
+            ).alias("EsValoracionValida"),
+        )
+
+        .with_columns(
+            pl.when(~pl.col("PoblacionObjetivo"))
+              .then(pl.lit("NO APLICA"))
+              .when(pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida"))
+              .then(pl.lit("SI"))
+              .otherwise(pl.lit("NO"))
+              .alias("INDICADOR_34")
+        )
+
+        .filter(pl.col("INDICADOR_34").is_in(["SI", "NO"]))
+
+        .group_by(["DOCUMENTO", "NOMBRE_TECNOLOGIA"])
+        .agg([
+            pl.lit("34").alias("INDICADOR"),
+
+            pl.first("EDAD"), pl.first("CURSO_VIDA"), pl.first("CUPS"),
+            pl.first("SEXO"), pl.first("ZONA"), pl.first("TIPO_DOCUMENTO"),
+            pl.first("frecuencia_meses"), pl.first("EDAD_QUE_TUVO"),
+            pl.first("REGIONAL"),
+            pl.first("FECHA_INGRESO"), pl.first("FECHA_FIN"),
+            pl.first("FECHA_NACIMIENTO"),
+
+            (pl.col("PoblacionObjetivo") & pl.col("EsValoracionValida")).sum()
+              .alias("REALIZADAS"),
+        ])
+
+        .select(
+            "DOCUMENTO","INDICADOR","EDAD","CURSO_VIDA","NOMBRE_TECNOLOGIA","CUPS",
+            "SEXO","ZONA","TIPO_DOCUMENTO","REGIONAL","frecuencia_meses",
+            "EDAD_QUE_TUVO","FECHA_INGRESO","FECHA_FIN","FECHA_NACIMIENTO",
+            "REALIZADAS"
+        )
+    )
+
+    return indicador_34
+
+def base_indicadores(indicador_1,  indicador_2,  indicador_3,  indicador_4,  indicador_5,
+        indicador_6,  indicador_7,  indicador_8,  indicador_9,  indicador_10,
+        indicador_11, indicador_12, indicador_13, indicador_14, indicador_15,
+        indicador_16, indicador_17, indicador_18, indicador_19, indicador_20,
+        indicador_21, indicador_22, indicador_23, indicador_24, indicador_25,
+        indicador_33, indicador_34) -> pl.DataFrame:
+
+    indicadores = armonizar_tipos([
+        indicador_1,  indicador_2,  indicador_3,  indicador_4,  indicador_5,
+        indicador_6,  indicador_7,  indicador_8,  indicador_9,  indicador_10,
+        indicador_11, indicador_12, indicador_13, indicador_14, indicador_15,
+        indicador_16, indicador_17, indicador_18, indicador_19, indicador_20,
+        indicador_21, indicador_22, indicador_23, indicador_24, indicador_25,
+        indicador_33, indicador_34,
+        ])
+
+    BASE_INDICADORES = pl.concat(indicadores, how="diagonal", rechunk=True)
+    BASE_INDICADORES.write_parquet(OUT/"BASE_INDICADORES.parquet")
+    return BASE_INDICADORES
+
+def base_pym_final(BASE_PYM_GENERAL,BASE_INDICADORES) -> pl.DataFrame:
+    #Asegúrate de que los tipos de las claves de unión coincidan
+    BASE_PYM_GENERAL  = BASE_PYM_GENERAL.with_columns(pl.col("DOCUMENTO").cast(pl.Float64))
+    BASE_INDICADORES  = BASE_INDICADORES.with_columns(pl.col("DOCUMENTO").cast(pl.Float64))
+
+    #Agrupa BASE_INDICADORES y concatena los valores únicos de INDICADOR
+    indicadores_por_tecno = (
+        BASE_INDICADORES
+        .group_by(["DOCUMENTO", "NOMBRE_TECNOLOGIA"])
+        .agg(
+            pl.col("INDICADOR")             
+            .unique()                    
+            .sort()                       
+        )                                  
+        .with_columns(
+            pl.col("INDICADOR").list.join(",").alias("INDICADOR")   
+        )
+        .select("DOCUMENTO", "NOMBRE_TECNOLOGIA", "INDICADOR")
+    )
+
+    #LEFT JOIN con la base principal
+    BASE_PYM_FINAL = (
+        BASE_PYM_GENERAL
+        .join(
+            indicadores_por_tecno,
+            on=["DOCUMENTO", "NOMBRE_TECNOLOGIA"],
+            how="left"
+        )
+    )
+
+    return BASE_PYM_FINAL
+
+def ajustes_adicionales(BASE_PYM_FINAL) -> pl.DataFrame:
+
+    BASE_PYM_FINAL = BASE_PYM_FINAL.with_columns(
+        pl.col("frecuencia_meses").cast(pl.Int16)
+    )
+
+    #Actividades que **NO** son mensuales  (frecuencia_meses ≠ 1)
+    no_mensuales = (
+        BASE_PYM_FINAL
+        .filter(pl.col("frecuencia_meses") != 1)
+    )
+
+    #Actividades **mensuales**  (frecuencia_meses == 1)
+    mensuales = (
+        BASE_PYM_FINAL
+        .filter(pl.col("frecuencia_meses") == 1)
+        # agrupar por paciente y tecnología
+        .sort(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "FECHA_DE_ATENCION"])
+        .with_columns([
+            pl.arange(1, pl.len() + 1)
+            .over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"])
+            .cast(pl.Int16)
+            .alias("actividad_num"),
+
+            # n() del grupo ► num_actividades
+            pl.count().over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"])
+            .cast(pl.Int16)
+            .alias("num_actividades")
+        ])
+    )
+    BASE_PYM_FINAL = pl.concat([no_mensuales, mensuales], how="diagonal", rechunk=True)
+    BASE_PYM_FINAL = BASE_PYM_FINAL.drop("REGIONAL_right","REGIONAL_pres")
+    BASE_PYM_FINAL.write_parquet(OUT / "BASE_PYM_FINAL.parquet")
+
+    return BASE_PYM_FINAL
