@@ -1,12 +1,133 @@
 import polars as pl
-from typing import Sequence
-from src.data.extractor import sanitize_cols,drop_unnamed, _build_rango_edad,_months_diff,_concat_sorted_unique
+from typing import Sequence, Dict, Any, Optional, List
+from src.data.extractor import sanitize_cols,drop_unnamed, _build_rango_edad, \
+                                _months_diff,_concat_sorted_unique,read_plantillas_citas, \
+                                _parse_fecha,_parse_ddmmyyyy, _leer_archivos_medicamentos, _coerce_to_date
+                                
+from dateutil import parser as dt_parser
 from dateutil.relativedelta import relativedelta
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+import re
+
+pl.Config.set_engine_affinity("streaming")
 
 BASE = Path(__file__).parent.parent.parent.parent
 OUT = BASE / "Salidas Por parte"
+
+MAP_EXAMENES = {
+    # --- Enfermería ---
+    "ATENCION DE SALUD POR ENFERMERIA INFANCIA DE 6 A 11 AÑOS":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCION DE SALUD POR ENFERMERIA INFANCIA 6 A 11 AÑOS":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCION EN SALUD POR ENFEMERIA MATERNO PERINATAL":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCION DE SALUD POR ENFERMERIA MATERNO PERINATAL":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCION DE SALUD POR ENFERMERIA PRIMERA INFANCIA MENORES DE 6 AÑOS":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCION POR ENFERMERIA PRIMERA INFANCIA MENORES DE 6 AÑOS":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCION EN SALUD POR ENFERMERIA ADOLECENTE 12 Y 17 AÑOS":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ATENCIONES EN SALUD POR ENFERMERIA ADOLECENTE 12 Y 17 AÑOS":
+    "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ENFERMERIA": "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ENFERMERIA.": "ATENCIÓN EN SALUD POR ENFERMERIA",
+    "ENFERMERIA PROGRAMAS": "ATENCIÓN EN SALUD POR ENFERMERIA",
+
+    # --- Medicina general ---
+    "ATENCION EN SALUD POR MEDICINA GENERAL (ATENCION PRECONCEPCIONAL)":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL ADULTEZ 29 A 59 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL EN ADOLESCENTES DE 12 A 17 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL INFANCIA DE 6 A 11 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL JUVENTUD 18 A 28 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL VEJEZ MAYORES DE 60 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL PRIMERA INFANCIA HASTA 6 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "ATENCION EN SALUD POR MEDICINA GENERAL PRIMERA INFANCIA  HASTA 6 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "MEDICINA GENERAL": "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "MEDICINA GENERAL.": "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "MEDICINA GENERAL (MATERNO PERINATAL)": "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "MEDICO GENERAL (MATERNO PERINATAL)": "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "MEDICINA GENERAL PROGRAMAS": "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+    "MEDICO EXPERTO": "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA",
+
+    # --- Odontología ---
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL DE VEJEZ DE 60 AÑOS O MAS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL EN ADOLESCENTES DE 12 A 17 AÑOS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL EN ADULTEZ DE 29 A 59 AÑOS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL JUVENTUD DE 18 A 28 AÑOS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL POR INFANCIA DE 6 A 11 AÑOS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL POR INFANCIA DE 6 A 11 AÑOS.":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL POR PRIMERA INFANCIA DE 0 A 5 AÑOS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA GENERAL POR PRIMERA INFANCIA 0 A 5 AÑOS":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ATENCION EN SALUD POR ODONTOLOGIA MATERNO PERINATAL":
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ODONTOLOGIA GENERAL": "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+    "ODONTOLOGIA GENERAL.": "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA",
+
+    # --- Asesoría en anticoncepción ---
+    "ATENCION POR ENFERMERIA PARA ASESORIA EN ANTICONCEPCION ADULTEZ 29 A 59 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    "ATENCION POR ENFERMERIA PARA ASESORIA EN ANTICONCEPCION JUVENTUD (18 A 28 AÑOS)":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    "ATENCION POR ENFERMERIA PARA ASESORIA ANTICONCEPCION ADOLESCENCIA 12 A 17 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    "ATENCION POR MEDICINA GENERAL PARA ASESORIA ANTICONCEPCION (12-17 AÑOS)":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    "ATENCION POR MEDICINA GENERAL PARA ASESORIA EN ANTICONCEPCION ADULTEZ 29 A 59 AÑOS":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    "ATENCION POR MEDICINA GENERAL PARA ASESORIA EN ANTICONCEPCION JUVENTUD (18 A 28 AÑOS)":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    "ATENCION POR MEDICINA GENERAL PARA ASESORIA ANTICONCEPCION ADOLESCENCIA (12 A 17 AÑOS )":
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL PARA LA ASESORÍA EN ANTICONCEPCIÓN",
+    }
+
+cols_base = [
+        "DOCUMENTO","REGIONAL","NOMBRE_TECNOLOGIA","frecuencia_meses","RANGO_EDAD",
+        "EDAD_QUE_TUVO","SEXO","TIPO_DOCUMENTO","PRIMER_APELLIDO","SEGUNDO_APELLIDO",
+        "PRIMER_NOMBRE","SEGUNDO_NOMBRE","FECHA_NACIMIENTO","EDAD","EDAD_AMD",
+        "CURSO_VIDA","ZONA","REGIMEN","DIRECCION","TELEFONO","CELULAR","CORREO",
+        "NOVEDAD","FECHA_INGRESO","FECHA_FIN","CUPS","num_actividades","motivo_cero",
+        "fecha_tope","razon_no_agendado","actividad_num","sub_actividad_num",
+        "FECHA_DE_ATENCION"
+    ]
+
+MAP_LABS = {
+    "COLESTEROL DE ALTA DENSIDAD": "COLESTEROL DE ALTA DENSIDAD",
+    "COLESTEROL DE BAJA DENSIDAD LDL ": "COLESTEROL DE BAJA DENSIDAD SEMIAUTOMATIZADO",
+    "COLESTEROL TOTAL": "COLESTEROL TOTAL",
+    "CREATININA EN SUERO U OTROS FLUIDOS": "CREATININA EN SUERO U OTROS FLUIDOS",
+    "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA": "GLUCOSA EN SUERO U OTRO FLUIDO DIFERENTE A ORINA",
+    "GONADOTROPINA CORIONICA SUBUNIDAD BETA CUALITATIVA PRUEBA DE EMB": "PRUEBA DE EMBARAZO",
+    "Hepatitis B ANTICUERPOS CENTRAL Ig M ANTI-CORE HBC-M SEMIAUTOMAT": "PRUEBA RÁPIDA PARA HEPATITIS B",
+    "Virus de Inmunodeficiencia Humana 1 Y 2 ANTICUERPOS": "PRUEBA RAPIDA PARA VIH",
+    "Treponema pallidum ANTICUERPOS (PRUEBA TREPONEMICA) MANUAL O SEM": "PRUEBA RAPIDA TREPONEMICA",
+    "TOMA NO QUIRURGICA DE MUESTRA O TEJIDO VAGINAL PARA ESTUDIO CITO": "TAMIZAJE DE CÁNCER DE CUELLO UTERINO (CITOLOGIA )",
+    "ANTIGENO ESPECIFICO DE PROSTATA SEMIAUTOMATIZADO O AUTOMATIZADO": "TAMIZAJE PARA CANCER DE PROSTATA TACTO RECTAL - (PSA)",
+    "TRIGLICERIDOS": "TRIGLICÉRIDOS",
+    "UROANALISIS": "UROANÁLISIS",
+    "SANGRE OCULTA EN MATERIA FECAL (DETERMINACIÓN DE HEMOGLOBINA HUM": "TAMIZAJE PARA CANCER DE COLON - SANGRE OCULTA EN HECES",
+    "HEMOGLOBINA": "TAMIZAJE PARA ANEMIA -HEMOGLOBINA",
+    "HEMATOCRITO": "TAMIZAJE PARA ANEMIA -HEMOGLOBINA - HEMATOCRITO",
+}
 
 def date_transformation(df: pl.DataFrame, *, cols: Sequence[str]) -> pl.DataFrame:
     """
@@ -454,8 +575,8 @@ def construccion_historico_actividades(reglas_primera_infancia,reglas_infancia,r
     reglas_expandidas.write_parquet(OUT / "reglas_expandidas.parquet")
     return reglas_expandidas
 
-def simulacion_edades_mensuales(base_pym: pl.DataFrame,
-                                reglas_expandidas: pl.DataFrame) -> pl.DataFrame:
+def simulacion_edades_mensuales(base_pym,
+                                reglas_expandidas) -> pl.DataFrame:
 
     # catálogo EDAD-REGIONAL válido
     edades_validas = (
@@ -506,8 +627,7 @@ def simulacion_edades_mensuales(base_pym: pl.DataFrame,
     edades_filtradas.write_parquet(OUT/"edadesfiltradas.parquet")
     return edades_filtradas
 
-def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_expandidas: pl.DataFrame,BASE_PYM: pl.DataFrame) -> pl.DataFrame:
-
+def cruce_actividades_construccion_final(edades_filtradas,reglas_expandidas,BASE_PYM) -> pl.DataFrame:
     # ── 1. Unir edades ↔ reglas y quedarnos con actividades válidas ──────────
     actividades_pacientes = (
         edades_filtradas
@@ -518,7 +638,7 @@ def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_e
             "frecuencia_meses", "EDAD", "RANGO_EDAD"
         )
     )
-    
+
     # ── 2. Historial de EDAD por paciente‑actividad ──────────────────────────
     historico_actividades = (
         actividades_pacientes
@@ -534,6 +654,7 @@ def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_e
               .alias("EDAD_QUE_TUVO")
         )
     )
+
     # ── 3. Combinar rangos de edad (por si hubo más de uno) ──────────────────
     historico_final = (
         historico_actividades
@@ -553,6 +674,7 @@ def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_e
               .alias("EDAD_QUE_TUVO")
         ])
     )
+
     # ── 4. Añadir SEXO y filtrar actividades según género ────────────────────
     sexo_pacientes = BASE_PYM.select("DOCUMENTO", "SEXO").unique()
 
@@ -588,6 +710,8 @@ def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_e
             )
         )
     )
+
+
     # ── 5. Variables adicionales únicas por paciente ────────────────────────
     variables_adic = (
         BASE_PYM
@@ -614,7 +738,1358 @@ def cruce_actividades_construccion_final(edades_filtradas: pl.DataFrame,reglas_e
         cups_lookup, on=["NOMBRE_TECNOLOGIA", "REGIONAL"], how="left"
     )
 
-    print(bas_historica.shape)
-    print(bas_historica)
     return bas_historica    
 
+# ────────────────────────── contratos y rangos ──────────────────────────────
+contratos: Dict[str, Dict[str, date]] = {
+    "SUCRE":  {"inicio": date(2024, 8, 1),  "fin": date(2025, 7, 31)},
+    "CERETE": {"inicio": date(2025, 2, 1),  "fin": date(2026, 1, 31)},
+}
+
+RANGOS_ACT: Dict[str, Sequence[Sequence[int]]] = {
+    "ATENCIÓN EN SALUD POR ENFERMERIA": [
+        (2, 3), (6, 8), (9, 11), (18, 23), (30, 35), (48, 59)
+    ],
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA": [
+        (1, 1), (4, 5), (12, 18), (24, 29), (36, 47), (60, 71)
+    ],
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA": [(6, 71)],
+    "APLICACIÓN DE FLÚOR DE FORMA TÓPICA (BARNIZ O GEL)":      [(12, 71)],
+    "ATENCIÓN POR PROFESIONAL DE ENFERMERÍA, MEDICINA GENERAL O NUTRICIÓN PARA LA PROMOCIÓN Y APOYO DE LA LACTANCIA MATERNA": [
+        (1, 1), (2, 8)
+    ],
+    "SUPLEMENTACIÓN CON MICRONUTRIENTES": [(6, 8), (12, 18), (18, 23)],
+    "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA": [(12, 71)],
+}
+
+rangos_actividades: dict[str, list[tuple[int, int]]] = {
+    "ATENCIÓN EN SALUD POR ENFERMERIA": [(2, 3), (6, 8), (9, 11), (18, 23), (30, 35), (48, 59)],
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA": [(1, 1), (4, 5), (12, 18), (24, 29), (36, 47), (60, 71)],
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA": [(6, 71)],
+    "APLICACIÓN DE FLÚOR DE FORMA TÓPICA (BARNIZ O GEL)":      [(12, 71)],
+    "ATENCIÓN POR PROFESIONAL DE ENFERMERÍA, MEDICINA GENERAL O NUTRICIÓN PARA LA PROMOCIÓN Y APOYO DE LA LACTANCIA MATERNA": [(1, 1), (2, 8)],
+    "SUPLEMENTACIÓN CON MICRONUTRIENTES": [(6, 8), (12, 18), (18, 23)],
+    "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA": [(12, 71)],
+}
+
+def aux_actividades_por_paciente(edades_obj: str | None,
+              freq: int | None,
+              nombre: str | None,
+              doc: str) -> dict[str, Any]:
+    """Devuelve dict con num_actividades y motivo_cero (o None)."""
+
+    if edades_obj is None or freq is None or nombre is None:
+        return {"num_actividades": 0,
+                "motivo_cero": f"Datos faltantes para {doc}"}
+
+    # separar edades
+    edades = [e.strip() for e in edades_obj.split(",") if e.strip()]
+    if not edades:
+        return {"num_actividades": 0,
+                "motivo_cero": f"EDAD_QUE_TUVO vacía para {doc}"}
+
+    # listas numéricas
+    meses = [int(e[:-2]) for e in edades if e.endswith("M")]
+    anios = [int(e)      for e in edades if e.isdigit()]
+
+    # pasar años a meses
+    meses += [a * 12 for a in anios]
+    meses = sorted(set(meses))
+
+    # reglas por actividad
+    rangos = RANGOS_ACT.get(nombre)
+    mult = 2 if freq == 6 else 1          # igual que case_when de R
+
+    if meses and rangos:
+        coinc = sum(
+            any(r[0] <= m <= r[1] for m in meses) for r in rangos
+        )
+        coinc = coinc or 1                # al menos 1
+        return {"num_actividades": coinc * mult, "motivo_cero": None}
+
+    # caso “sin rangos” o “solo años”
+    return {"num_actividades": mult,
+            "motivo_cero": (None if rangos else
+                            f"")}
+
+def actividades_por_paciente(bas_historica) -> pl.DataFrame:
+    """
+    Añade NUM_ACTIVIDADES y (opcional) MOTIVO_CERO a BAS_HISTORICA.
+    Asume que FECHA_* ya están en dtype Date.
+    """
+    bas_historica = (
+        bas_historica
+            .with_columns(
+                pl.struct([
+                    "EDAD_QUE_TUVO", "frecuencia_meses",
+                    "NOMBRE_TECNOLOGIA", "DOCUMENTO"
+                ])
+                .map_elements(
+                    lambda s: aux_actividades_por_paciente(
+                        s["EDAD_QUE_TUVO"],
+                        s["frecuencia_meses"],
+                        s["NOMBRE_TECNOLOGIA"],
+                        s["DOCUMENTO"]
+                    ),
+                    return_dtype=pl.Struct([
+                        pl.Field("num_actividades", pl.Int64),
+                        pl.Field("motivo_cero",     pl.Utf8),
+                    ])
+                )
+                .alias("RESULT")
+            )
+            .unnest("RESULT") 
+        )
+    bas_historica.write_parquet(OUT/"bas_historica.parquet")
+    return bas_historica
+
+def _parse_edades(edades_raw: str):
+    """Devuelve dos listas (meses, años) ya convertidas a enteros."""
+    if edades_raw is None:
+        return [], []
+
+    tokens = re.split(r",\s*", edades_raw.strip())
+    meses = [int(re.sub(r"\s*M$", "", t)) for t in tokens if re.search(r"M$", t)]
+    anios = [int(t) for t in tokens if re.fullmatch(r"\d+", t)]
+    return meses, anios
+
+def _sumar_meses(fecha: date, n: int) -> date:
+    """Suma n meses a una fecha y devuelve date (día menos 1 al final, si procede)."""
+    return fecha + relativedelta(months=n) - timedelta(days=1)
+
+def _sumar_anios(fecha: date, n: int) -> date:
+    return fecha + relativedelta(years=n) - timedelta(days=1)
+
+def calcular_fecha_tope(
+    FECHA_NACIMIENTO: date,
+    EDAD: str | int | None,
+    EDAD_QUE_TUVO: str | None,
+    num_actividades: int,
+    NOMBRE_TECNOLOGIA: str,
+    DOCUMENTO: str,
+    inicio_contrato: date,
+    fin_contrato: date,
+) -> list[dict]:
+    """
+    Devuelve una lista de dicts con keys:
+        - fecha_tope        (date | None)
+        - razon_no_agendado (str | None)
+        - actividad_num     (int | None)
+    """
+    resultados: list[dict] = []
+
+    # ------------------------------------------------------------------
+    # Validaciones iniciales
+    # ------------------------------------------------------------------
+    campos_oblig = [
+        niveles
+        for niveles in (
+            EDAD_QUE_TUVO,
+            num_actividades,
+            NOMBRE_TECNOLOGIA,
+            FECHA_NACIMIENTO,
+            EDAD,
+        )
+        if niveles is None
+    ]
+    if campos_oblig:
+        return [
+            {
+                "fecha_tope": None,
+                "razon_no_agendado": "Datos faltantes o fecha_nacimiento/edad_actual inválida",
+                "actividad_num": None,
+            }
+        ]
+
+    if not isinstance(inicio_contrato, date) or not isinstance(fin_contrato, date):
+        return [
+            {
+                "fecha_tope": None,
+                "razon_no_agendado": "inicio_contrato o fin_contrato no son Date",
+                "actividad_num": None,
+            }
+        ]
+
+    # ------------------------------------------------------------------
+    # Edad actual: ¿meses o años?
+    # ------------------------------------------------------------------
+    es_meses = False
+    if isinstance(EDAD, str) and re.search(r"\s*M$", EDAD):
+        edad_actual_num = int(re.sub(r"\s*M$", "", EDAD))
+        es_meses = True
+    else:
+        try:
+            edad_actual_num = int(EDAD) # type: ignore
+        except (TypeError, ValueError):
+            return [
+                {
+                    "fecha_tope": None,
+                    "razon_no_agendado": "EDAD no se pudo convertir a número",
+                    "actividad_num": None,
+                }
+            ]
+
+    # ------------------------------------------------------------------
+    # Descomponer EDAD_QUE_TUVO
+    # ------------------------------------------------------------------
+    edades_meses, edades_anios = _parse_edades(EDAD_QUE_TUVO) # type: ignore
+    if not (edades_meses or edades_anios):
+        return [
+            {
+                "fecha_tope": None,
+                "razon_no_agendado": "EDAD_QUE_TUVO vacía o inválida",
+                "actividad_num": None,
+            }
+        ]
+
+    rangos = rangos_actividades.get(NOMBRE_TECNOLOGIA)
+    actividad_en_rangos = rangos is not None
+
+    # ------------------------------------------------------------------
+    # ¿Procesar en meses?
+    # ------------------------------------------------------------------
+    procesar_en_meses = bool(edades_meses)
+    if not procesar_en_meses and edades_anios:
+        if max(edades_anios) < 5 and actividad_en_rangos:
+            procesar_en_meses = True
+
+    # ------------------------------------------------------------------
+    # 1) RAMA MESES
+    # ------------------------------------------------------------------
+    fechas_por_rango: list[date] = []
+    if procesar_en_meses:
+        todas_edades_meses = sorted(
+            set(edades_meses + [an * 12 for an in edades_anios])
+        )
+        if not todas_edades_meses:
+            return [
+                {
+                    "fecha_tope": None,
+                    "razon_no_agendado": "No hay edades válidas después de procesar",
+                    "actividad_num": None,
+                }
+            ]
+
+        def siguiente_edad_meses(m: int) -> int:
+            """Regla especial 36→48, 48→60, 60→72"""
+            if m == 36:
+                return 48
+            if m == 48:
+                return 60
+            if m == 60:
+                return 72
+            return m + 1
+
+        #
+        # a) Con rangos
+        #
+        if actividad_en_rangos:
+            for r_min, r_max in rangos:
+                edades_en_rango = [
+                    e for e in todas_edades_meses if r_min <= e <= r_max
+                ]
+                if not edades_en_rango:
+                    continue
+
+                max_edad = max(edades_en_rango)
+                edad_obj = siguiente_edad_meses(max_edad)
+                fecha_tope_rango = _sumar_meses(FECHA_NACIMIENTO, edad_obj)
+
+                if inicio_contrato <= fecha_tope_rango <= fin_contrato:
+                    fechas_por_rango.append(fecha_tope_rango)
+
+            # Si no cayó ninguno en ventana contrato → estrategia fallback
+            if not fechas_por_rango:
+                meses_inicio = (
+                    relativedelta(inicio_contrato, FECHA_NACIMIENTO).years * 12
+                    + relativedelta(inicio_contrato, FECHA_NACIMIENTO).months
+                )
+                edad_obj = max(siguiente_edad_meses(max(todas_edades_meses)), meses_inicio)
+                while edad_obj <= 72:  # bucle de búsqueda
+                    fecha_obj = _sumar_meses(FECHA_NACIMIENTO, edad_obj)
+                    if inicio_contrato <= fecha_obj <= fin_contrato:
+                        fechas_por_rango.append(fecha_obj)
+                        break
+                    edad_obj += 1
+
+                if not fechas_por_rango:  # último fallback
+                    fechas_por_rango.append(
+                        min(
+                            fin_contrato,
+                            max(
+                                inicio_contrato,
+                                _sumar_meses(
+                                    FECHA_NACIMIENTO,
+                                    siguiente_edad_meses(max(todas_edades_meses)),
+                                ),
+                            ),
+                        )
+                    )
+        #
+        # b) Sin rangos
+        #
+        else:
+            max_edad = max(todas_edades_meses)
+            edad_obj = siguiente_edad_meses(max_edad)
+            fecha_tope = _sumar_meses(FECHA_NACIMIENTO, edad_obj)
+            if not (inicio_contrato <= fecha_tope <= fin_contrato):
+                meses_inicio = (
+                    relativedelta(inicio_contrato, FECHA_NACIMIENTO).years * 12
+                    + relativedelta(inicio_contrato, FECHA_NACIMIENTO).months
+                )
+                edad_obj = max(edad_obj, meses_inicio)
+                fecha_tope = _sumar_meses(FECHA_NACIMIENTO, edad_obj)
+                if not inicio_contrato <= fecha_tope <= fin_contrato:
+                    fecha_tope = min(
+                        fin_contrato,
+                        max(
+                            inicio_contrato,
+                            _sumar_meses(
+                                FECHA_NACIMIENTO,
+                                siguiente_edad_meses(max(todas_edades_meses)),
+                            ),
+                        ),
+                    )
+            fechas_por_rango.append(fecha_tope)
+
+    # ------------------------------------------------------------------
+    # 2) RAMA AÑOS
+    # ------------------------------------------------------------------
+    elif edades_anios:
+        max_edad = max(edades_anios)
+        fecha_tope_max = _sumar_anios(FECHA_NACIMIENTO, max_edad + 1)
+        fecha_obj = min(fin_contrato, max(inicio_contrato, fecha_tope_max))
+        fechas_por_rango.append(fecha_obj)
+    else:
+        return [
+            {
+                "fecha_tope": None,
+                "razon_no_agendado": "No hay edades válidas para procesar",
+                "actividad_num": None,
+            }
+        ]
+
+    # ------------------------------------------------------------------
+    # 3) Expandir por actividad
+    # ------------------------------------------------------------------
+    if num_actividades <= 0:
+        return [
+            {
+                "fecha_tope": None,
+                "razon_no_agendado": "No hay actividades a generar",
+                "actividad_num": None,
+            }
+        ]
+
+    for i in range(1, num_actividades + 1):
+        idx = min(i, len(fechas_por_rango)) - 1  # -1 porque lista 0‑index
+        fecha_tope_i = fechas_por_rango[idx]
+
+        resultados.append(
+            {
+                "fecha_tope": fecha_tope_i,
+                "razon_no_agendado": None,
+                "actividad_num": i,
+            }
+        )
+
+    return resultados
+
+
+def calcular_fecha_atencion(
+    fecha_tope: date | None,
+    FECHA_NACIMIENTO: date,
+    EDAD_QUE_TUVO: str,
+    REGIONAL: str,
+    actividad_num: int,
+    sub_actividad_num: int,
+    frecuencia_meses: int,
+    NOMBRE_TECNOLOGIA: str,
+) -> date | None:
+    if (
+        fecha_tope is None
+        or FECHA_NACIMIENTO is None
+        or EDAD_QUE_TUVO is None
+        or REGIONAL is None
+        or NOMBRE_TECNOLOGIA is None
+    ):
+        return None
+
+    inicio_contrato = contratos[REGIONAL]["inicio"]
+    fin_contrato = contratos[REGIONAL]["fin"]
+
+    edades_meses, edades_anios = _parse_edades(EDAD_QUE_TUVO)
+    if not (edades_meses or edades_anios):
+        return None
+
+    procesar_en_meses = bool(edades_meses) or (
+        edades_anios and max(edades_anios) < 5
+    )
+
+    if procesar_en_meses:
+        todas = sorted(set(edades_meses + [a * 12 for a in edades_anios]))
+        rangos = rangos_actividades.get(NOMBRE_TECNOLOGIA, [])
+        edad_base = None
+
+        for r_min, r_max in rangos:
+            en_rango = [e for e in todas if r_min <= e <= r_max]
+            if not en_rango:
+                continue
+
+            fechas_posibles = [
+                _sumar_meses(FECHA_NACIMIENTO, e + 1) for e in en_rango
+            ]
+            if fecha_tope in fechas_posibles:
+                edad_base = min(en_rango)
+                break
+
+        if edad_base is None:
+            edad_base = min(todas)
+
+        fecha_base = FECHA_NACIMIENTO + relativedelta(months=edad_base)
+    else:
+        edad_base = min(edades_anios)
+        fecha_base = FECHA_NACIMIENTO + relativedelta(years=edad_base)
+
+    # Ajuste a contrato
+    if fecha_base < inicio_contrato:
+        fecha_base = inicio_contrato
+    elif fecha_base > fin_contrato:
+        fecha_base = fin_contrato
+
+    # Frecuencia cada 6m
+    if frecuencia_meses == 6:
+        if sub_actividad_num == 1:
+            fecha_atencion = fecha_base
+        elif sub_actividad_num == 2:
+            fecha_atencion = fecha_base + relativedelta(months=6)
+    else:
+        fecha_atencion = fecha_base
+
+    if fecha_atencion: # type: ignore
+        fecha_atencion = min(fecha_atencion, fecha_tope, fin_contrato)
+        if not (inicio_contrato <= fecha_atencion <= fin_contrato):
+            return None
+    return fecha_atencion # type: ignore
+
+OVERRIDE_TECH = {
+    # → deben ser anuales, una sola actividad
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA": (12, 1),
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA": (12, 1),
+
+    # → debe ser semestral, dos actividades
+    "SUMINISTRO DE PRESERVATIVOS": (6, 2),
+    "SUMINISTRO DE ANTICONCEPTIVO ORAL O INYECTABLE":(6,2)
+}
+
+RANGO_OVERRIDE = {
+    # valor final deseado
+    "SUMINISTRO DE PRESERVATIVOS": "29-110",
+    "ATENCIÓN EN SALUD BUCAL POR PROFESIONAL DE ODONTOLOGÍA":"3-110",
+    "ATENCIÓN EN SALUD POR MEDICINA GENERAL O ESPECIALISTA EN PEDIATRIA":"3-110",
+    "PROFILAXIS Y REMOCIÓN DE PLACA BACTERIANA":"18-110"
+}
+
+def _std_rango_edad(nombre: str, rango_actual: str):
+    rangos = rangos_actividades.get(nombre)
+    if not rangos:                 # si no hay info, devuelvo el original
+        return rango_actual
+    mn = min(r[0] for r in rangos)
+    mx = max(r[1] for r in rangos)
+    return f"{mn}-{mx}"
+
+def _corr_freq(row):
+    tech = row["NOMBRE_TECNOLOGIA"]
+    if tech in OVERRIDE_TECH:
+        return OVERRIDE_TECH[tech][0]      # frecuencia
+    return row["frecuencia_meses"]
+
+def _corr_numact(row):
+    tech = row["NOMBRE_TECNOLOGIA"]
+    if tech in OVERRIDE_TECH:
+        return OVERRIDE_TECH[tech][1]      # num_actividades
+    return row["num_actividades"]
+
+
+def fecha_tope(bas_historica) -> pl.DataFrame:
+
+ # 1) Añadir inicio/fin de contrato
+    
+    BAS_HISTORICA = pl.read_parquet(OUT / "bas_historica.parquet")
+
+
+    BAS_HISTORICA = (
+        BAS_HISTORICA
+        .with_columns(
+            frecuencia_meses = pl.struct(["NOMBRE_TECNOLOGIA", "frecuencia_meses"])
+                .map_elements(_corr_freq, return_dtype=pl.Int16),
+            num_actividades  = pl.struct(["NOMBRE_TECNOLOGIA", "num_actividades"])
+                .map_elements(_corr_numact, return_dtype=pl.Int16),
+        )
+    )
+
+    BAS_HISTORICA = BAS_HISTORICA.with_columns(
+    RANGO_EDAD = (
+        pl.struct(["NOMBRE_TECNOLOGIA", "RANGO_EDAD"])
+        .map_elements(
+            lambda row: (
+                RANGO_OVERRIDE.get(row["NOMBRE_TECNOLOGIA"])
+                or _std_rango_edad(row["NOMBRE_TECNOLOGIA"], row["RANGO_EDAD"])
+            )
+        )
+    )
+    )
+
+    BAS_HISTORICA = (
+        BAS_HISTORICA.with_columns(
+            inicio_contrato=pl.col("REGIONAL").map_elements(
+                lambda r: contratos[r]["inicio"], return_dtype=pl.Date
+            ),
+            fin_contrato=pl.col("REGIONAL").map_elements(
+                lambda r: contratos[r]["fin"], return_dtype=pl.Date
+            ),
+        )
+        # 2) AJUSTAR num_actividades ANTES de calcular fecha_tope
+        .with_columns(
+            num_actividades_ajustado=pl.when(pl.col("frecuencia_meses") == 6)
+            .then(2)  # Para frecuencia_meses = 6, siempre 2 actividades
+            .otherwise(pl.col("num_actividades"))
+        )
+        # 3) calcular FECHA_TOPE_RESULTADOS con el número ajustado
+        .with_columns(
+            FECHA_TOPE_RESULTADOS=pl.struct(
+                [
+                    "FECHA_NACIMIENTO",
+                    "EDAD",
+                    "EDAD_QUE_TUVO",
+                    "num_actividades_ajustado",  # ← Usar el ajustado
+                    "NOMBRE_TECNOLOGIA",
+                    "DOCUMENTO",
+                    "inicio_contrato",
+                    "fin_contrato",
+                ]
+            ).map_elements(
+                lambda row: calcular_fecha_tope(
+                    FECHA_NACIMIENTO=row["FECHA_NACIMIENTO"],
+                    EDAD=row["EDAD"],
+                    EDAD_QUE_TUVO=row["EDAD_QUE_TUVO"],
+                    num_actividades=row["num_actividades_ajustado"],  # ← Usar el ajustado
+                    NOMBRE_TECNOLOGIA=row["NOMBRE_TECNOLOGIA"],
+                    DOCUMENTO=row["DOCUMENTO"],
+                    inicio_contrato=row["inicio_contrato"],
+                    fin_contrato=row["fin_contrato"],
+                ),
+                return_dtype=pl.List(
+                    pl.Struct(
+                        {
+                            "fecha_tope": pl.Date,
+                            "razon_no_agendado": pl.Utf8,
+                            "actividad_num": pl.Int16,
+                        }
+                    )
+                ),
+            )
+        )
+        # 4) Explode (equiv. unnest)
+        .explode("FECHA_TOPE_RESULTADOS")
+        .with_columns(
+            pl.col("FECHA_TOPE_RESULTADOS").struct.field("fecha_tope").alias("fecha_tope"),
+            pl.col("FECHA_TOPE_RESULTADOS")
+            .struct.field("razon_no_agendado")
+            .alias("razon_no_agendado"),
+            pl.col("FECHA_TOPE_RESULTADOS")
+            .struct.field("actividad_num")
+            .alias("actividad_num"),
+        )
+        .drop("FECHA_TOPE_RESULTADOS")
+        # 5) Asignar sub_actividad_num basado en frecuencia_meses y actividad_num
+        .with_columns(
+            sub_actividad_num=pl.when(pl.col("frecuencia_meses") == 6)
+            .then(pl.col("actividad_num"))  # Para freq=6: sub_actividad_num = actividad_num
+            .otherwise(1)  # Para freq≠6: siempre sub_actividad_num = 1
+        )
+        # 6) Ajustar actividad_num para frecuencia_meses = 6
+        .with_columns(
+            actividad_num=pl.when(pl.col("frecuencia_meses") == 6)
+            .then(1)  # Para freq=6: siempre actividad_num = 1
+            .otherwise(pl.col("actividad_num"))  # Para freq≠6: mantener actividad_num original
+        )
+        # 7) FECHA_DE_ATENCION
+        .with_columns(
+            FECHA_DE_ATENCION=pl.struct(
+                [
+                    "fecha_tope",
+                    "FECHA_NACIMIENTO",
+                    "EDAD_QUE_TUVO",
+                    "REGIONAL",
+                    "actividad_num",
+                    "sub_actividad_num",
+                    "frecuencia_meses",
+                    "NOMBRE_TECNOLOGIA",
+                ]
+            ).map_elements(
+                lambda row: calcular_fecha_atencion(**row),
+                return_dtype=pl.Date,
+            )
+        )
+        .drop(["inicio_contrato", "fin_contrato", "num_actividades_ajustado"])
+    )
+
+    BAS_HISTORICA.write_parquet(OUT / "bas_historica_fechatope.parquet")
+
+    return BAS_HISTORICA
+
+def codigo_diario_tablero_pym(BAS_HISTORICA) -> pl.DataFrame:
+    # 1) lista distinta de tecnologías
+    nombres_distintos = (
+        BAS_HISTORICA
+        .select("NOMBRE_TECNOLOGIA")  
+        .unique()                     
+    )
+
+    # 2) conteo y orden
+    nombres = (
+        BAS_HISTORICA
+        .group_by("NOMBRE_TECNOLOGIA")
+        .agg(pl.count().alias("frecuencia"))
+        .sort("frecuencia", descending=True)
+        .sort("NOMBRE_TECNOLOGIA")       
+    )
+
+    return nombres
+
+#BASE ESTADO CITA - CORREGUIR NOMBRE DE EXAMEN - UNION BASES FINALES
+def build_pym_general(BASE_HISTORICA) -> pl.DataFrame:
+    carpeta_sucre = BASE / "ACTIVIDADES_PYM" / "ACTIVIDADES_PYM_SUCRE"
+
+    archivos_sucre = sorted(carpeta_sucre.glob("*.xlsx"))
+
+    planilla_citas_sucre = pl.concat(
+        [read_plantillas_citas(f) for f in archivos_sucre],
+        how="vertical",
+        rechunk=True,
+    )
+
+    
+    carpeta_cerete = BASE / "ACTIVIDADES_PYM" / "ACTIVIDADES_PYM_CERETE"
+
+    archivos_cerete = sorted(carpeta_cerete.glob("*.xlsx"))
+
+    planilla_citas_cerete = pl.concat(
+        [read_plantillas_citas(f) for f in archivos_cerete],
+        how="vertical",
+        rechunk=True,
+    )    
+
+    PLANES_VALIDOS = [
+    "GRUPO ETARIO",
+    "MATERNO PERINATAL",
+    "ATENCION PRECONCEPCIONAL",
+    "SER MADRE HIJO",
+    ]
+
+    planilla_citas_sucre = planilla_citas_sucre.filter(
+            pl.col("Atendido").is_not_null() &
+            pl.col("Plan").is_in(PLANES_VALIDOS)
+        )
+    planilla_citas_cerete = planilla_citas_cerete.filter(
+        pl.col("Atendido").is_not_null() &
+        pl.col("Plan").is_in(PLANES_VALIDOS)
+    )
+   
+
+    planilla_citas_sucre = planilla_citas_sucre.with_columns(
+        pl.col("Examen")
+        .replace(MAP_EXAMENES, default=pl.col("Examen"))   # mantiene el valor si no está en el dict
+        .fill_null("DESCONOCIDO")                          # NA → “DESCONOCIDO”
+        .alias("Examen")
+    )
+    planilla_citas_cerete = planilla_citas_cerete.with_columns(
+        pl.col("Examen")
+        .replace(MAP_EXAMENES, default=pl.col("Examen"))   # mantiene el valor si no está en el dict
+        .fill_null("DESCONOCIDO")                          # NA → “DESCONOCIDO”
+        .alias("Examen")
+    )
+
+    cols_finales = {
+    "Documento":      "DOCUMENTO",
+    "Atendido":       "FECHA_ATENCION",
+    "Profesional":    "PROFESIONAL",
+    "Tipo Cita":      "TIPO_CITA",
+    "Examen":         "NOMBRE_TECNOLOGIA",
+    "Plan":           "PLAN",
+    "Sede":           "SEDE",
+    "Mes":            "MES",
+    }
+
+    planilla_citas_sucre=planilla_citas_sucre.select([pl.col(orig).alias(nuevo) for orig, nuevo in cols_finales.items()])    
+    planilla_citas_cerete=planilla_citas_cerete.select([pl.col(orig).alias(nuevo) for orig, nuevo in cols_finales.items()])    
+
+    BASE_HISTORICA = BASE_HISTORICA.with_columns(
+        pl.col("DOCUMENTO").cast(pl.Float64)
+    )
+
+    planilla_citas_cerete = planilla_citas_cerete.with_columns(pl.col("DOCUMENTO").cast(pl.Float64))
+    planilla_citas_sucre = planilla_citas_sucre.with_columns(pl.col("DOCUMENTO").cast(pl.Float64))
+
+    planilla_citas_cerete = planilla_citas_cerete.with_columns(pl.col("FECHA_ATENCION")
+                                                               .map_elements(_parse_fecha,return_dtype=pl.Date))
+    planilla_citas_sucre = planilla_citas_sucre.with_columns(pl.col("FECHA_ATENCION")
+                                                               .map_elements(_parse_fecha,return_dtype=pl.Date))
+   
+    planilla_citas = pl.concat(
+        [planilla_citas_sucre, planilla_citas_cerete],
+        how="vertical",
+        rechunk=True,
+    )
+    planilla_citas_seq = (
+        planilla_citas
+        .filter(pl.col("NOMBRE_TECNOLOGIA").is_in(BASE_HISTORICA["NOMBRE_TECNOLOGIA"]))
+        .sort(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "FECHA_ATENCION"])
+        .with_columns(
+            (pl.cum_count("DOCUMENTO").over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"]) + 1)
+            .alias("activity_seq")
+        )
+        .select(
+            "DOCUMENTO", "NOMBRE_TECNOLOGIA", "activity_seq",
+            "FECHA_ATENCION", "PROFESIONAL", "TIPO_CITA", "PLAN", "MES"
+        )
+    )
+
+    BASE_HISTORICA_seq = (
+        BASE_HISTORICA
+        .sort(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "fecha_tope"])  # asegurar orden lógico
+        .with_columns(
+            (pl.cum_count("DOCUMENTO").over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"]) + 1)
+            .alias("activity_seq")
+        )
+    )
+
+    BASE_PYM_GENERAL = (
+        BASE_HISTORICA_seq
+        .join(
+            planilla_citas_seq,
+            on=["DOCUMENTO", "NOMBRE_TECNOLOGIA", "activity_seq"],
+            how="left",
+        )
+        .with_columns(
+            pl.when(pl.col("FECHA_ATENCION").is_null())
+            .then(pl.lit("No"))
+            .otherwise(pl.lit("Sí"))
+            .alias("SE_REALIZO")
+        )
+        .drop("activity_seq")
+    )    
+
+    extra_activities = (
+        planilla_citas_seq
+        .join(
+            BASE_HISTORICA.select(cols_base).unique(
+                subset=["DOCUMENTO", "NOMBRE_TECNOLOGIA"]
+            ),
+            on=["DOCUMENTO", "NOMBRE_TECNOLOGIA"],
+            how="left",
+        )
+        .join(
+            BASE_HISTORICA_seq.select(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "activity_seq"]),
+            on=["DOCUMENTO", "NOMBRE_TECNOLOGIA", "activity_seq"],
+            how="anti",      # ≈ anti_join
+        )
+        .filter(pl.col("REGIONAL").is_not_null())  # sólo si hubo match en BASE_HISTORICA
+        .with_columns(pl.lit("Sí").alias("SE_REALIZO"))
+        .drop("activity_seq")
+    )
+    extra_activities = extra_activities.select(BASE_PYM_GENERAL.columns)
+
+    # Combinar
+    BASE_PYM_GENERAL = pl.concat(
+        [BASE_PYM_GENERAL, extra_activities],
+        how="vertical",
+        rechunk=True,
+    )    
+    """
+    print(
+    BASE_PYM_GENERAL
+        .group_by("SE_REALIZO")
+        .agg(pl.count().alias("filas"))
+        )
+    """
+    BASE_PYM_GENERAL.write_parquet(OUT/"BASE_PYM_GENERAL.parquet")
+    return BASE_PYM_GENERAL
+
+#UNIR BASES DE LABORATORIOS
+def laboratorios (BASE_HISTORICA,BASE_PYM_GENERAL) -> pl.DataFrame:
+    p24 = BASE / "LABORATORIOS_PYM"/"laboratorios_consolidado_2024.parquet"
+    p25 = BASE / "LABORATORIOS_PYM"/"laboratorios_consolidado_2025.parquet"
+
+    LABORATORIOS = pl.concat(
+        [pl.read_parquet(p24), pl.read_parquet(p25)],
+        how="vertical",
+        rechunk=True,
+    )
+    LABORATORIOS = LABORATORIOS.with_columns(
+    pl.col("fechaOrden").map_elements(_parse_ddmmyyyy, return_dtype=pl.Date)
+    )   
+    LABORATORIOS = (
+        LABORATORIOS
+        .with_columns(
+            pl.col("nombreexamen")
+            .replace(MAP_LABS, default=pl.col("nombreexamen"))
+            .alias("nombreexamen")
+        )
+        .drop_nulls("nombreexamen")
+    )
+    LABORATORIOS = (
+        LABORATORIOS
+        .with_columns(
+            pl.col("fechaOrden")
+            .dt.strftime("%B %Y")
+            .alias("MES")
+        )
+        .select(
+            DOCUMENTO = (
+                pl.col("historia")
+                .str.replace_all(r"[^0-9]", "")        # elimina todo salvo dígitos
+                .replace("", None)
+                .str.strip_chars()                           # quita espacios residuales
+                .cast(pl.Float64, strict=False)                      # finalmente numérico
+            ),
+            FECHA_ATENCION = pl.col("fechaOrden"),
+            PROFESIONAL    = pl.col("medicoMedsinu"),
+            TIPO_CITA      = pl.col("tipo"),
+            NOMBRE_TECNOLOGIA = pl.col("nombreexamen"),
+            MES = pl.col("MES")
+        )
+        .drop_nulls("DOCUMENTO")
+    )
+    LABORATORIOS_seq = (
+        LABORATORIOS
+        .with_columns(pl.col("DOCUMENTO").cast(pl.Utf8, strict=False))
+        .filter(pl.col("NOMBRE_TECNOLOGIA").is_in(BASE_HISTORICA["NOMBRE_TECNOLOGIA"]))
+        .sort(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "FECHA_ATENCION"])
+        
+        .with_columns(
+            (pl.cum_count("DOCUMENTO").over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"]) + 1)
+            .alias("activity_seq")
+        )
+        .unique(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "FECHA_ATENCION"])  # elimina duplicados exactos
+        
+    )
+
+
+    BASE_PYM_GENERAL_seq = (
+        BASE_PYM_GENERAL
+        .with_columns(pl.col("DOCUMENTO").cast(pl.Utf8, strict=False))
+        .filter(pl.col("SE_REALIZO") == "No")
+        .sort(["DOCUMENTO", "NOMBRE_TECNOLOGIA"])
+        .with_columns(
+            (pl.cum_count("DOCUMENTO").over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"]) + 1)
+            .alias("activity_seq")
+        )
+    )
+
+    BASE_PYM_UPDATED = (
+        BASE_PYM_GENERAL_seq
+        .join(
+            LABORATORIOS_seq,
+            on=["DOCUMENTO", "NOMBRE_TECNOLOGIA", "activity_seq"],
+            how="left",
+            suffix="_lab",
+        )
+        .with_columns(pl.col("DOCUMENTO").cast(pl.Utf8, strict=False))
+        .with_columns(
+            pl.when(pl.col("FECHA_ATENCION_lab").is_not_null())
+            .then(pl.lit("Sí")).otherwise(pl.col("SE_REALIZO"))
+            .alias("SE_REALIZO"),
+            pl.col("FECHA_ATENCION_lab").fill_null(pl.col("FECHA_ATENCION")).alias("FECHA_ATENCION"),
+            pl.col("PROFESIONAL_lab").fill_null(pl.col("PROFESIONAL")).alias("PROFESIONAL"),
+            pl.col("TIPO_CITA_lab").fill_null(pl.col("TIPO_CITA")).alias("TIPO_CITA"),
+            pl.col("MES_lab").fill_null(pl.col("MES")).alias("MES"),
+        )
+        .drop("FECHA_ATENCION_lab", "PROFESIONAL_lab", "TIPO_CITA_lab", "MES_lab", "activity_seq")
+    )
+
+    BASE_PYM_YES = BASE_PYM_GENERAL.filter(pl.col("SE_REALIZO") == "Sí")    
+
+
+    extra_activities = (
+        LABORATORIOS_seq
+        .join(
+            BASE_PYM_GENERAL_seq.select(["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"]),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"],
+            how="anti",        # aún sin match
+        )
+        .join(
+            BASE_PYM_UPDATED.filter(pl.col("SE_REALIZO") == "Sí")
+                            .select("DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"],
+            how="anti",        # descarta ya emparejados
+        )
+        .join(
+            BASE_HISTORICA.select(cols_base).unique(
+                subset=["DOCUMENTO","NOMBRE_TECNOLOGIA"]
+            ),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA"],
+            how="left",
+        )
+        .filter(pl.col("REGIONAL").is_not_null())
+        .with_columns(pl.lit("Sí").alias("SE_REALIZO"))
+        .drop("activity_seq")
+        .cast(pl.Float64, strict=False)
+    )
+    #extra_activities = extra_activities.select(BASE_PYM_GENERAL.columns)
+
+    expected_types = dict(zip(
+        BASE_PYM_YES.columns,          # ambas tablas tienen el mismo orden
+        BASE_PYM_YES.dtypes 
+    ))
+
+    extra_activities = (
+    extra_activities
+    # añade cualquier columna faltante con nulls
+    .with_columns(
+        *[
+            pl.lit(None).cast(dtype).alias(col)
+            for col, dtype in expected_types.items()
+            if col not in extra_activities.columns
+        ]
+    )
+    # castea las existentes al dtype correcto
+    .with_columns(
+        *[
+            pl.col(col).cast(expected_types[col], strict=False)
+            for col in extra_activities.columns
+            if col in expected_types
+        ]
+    )
+    # re‑ordena las columnas para que coincidan
+    .select(list(expected_types.keys()))
+    )
+    
+    BASE_PYM_UPDATED = BASE_PYM_UPDATED.with_columns(
+        pl.col("DOCUMENTO").cast(pl.Float64, strict=False)
+    )
+
+    BASE_PYM_GENERAL = pl.concat(
+        [BASE_PYM_YES, BASE_PYM_UPDATED, extra_activities],
+        how="vertical",
+        rechunk=True,
+    )
+
+    # limpiar celular
+    BASE_PYM_GENERAL = BASE_PYM_GENERAL.with_columns(
+        pl.col("CELULAR").str.replace_all(r"[^0-9]", "")
+    )
+
+    # verificación final
+    """
+    print(
+        BASE_PYM_GENERAL
+        .group_by("SE_REALIZO")
+        .agg(pl.count().alias("filas"))
+    )
+    """
+
+
+    return BASE_PYM_GENERAL
+
+def fix_data_types(df):
+    return df.with_columns([
+        # Columnas que deben ser String
+        pl.col("REGIONAL").cast(pl.Utf8, strict=False),
+        pl.col("NOMBRE_TECNOLOGIA").cast(pl.Utf8, strict=False),
+        pl.col("RANGO_EDAD").cast(pl.Utf8, strict=False),
+        pl.col("EDAD_QUE_TUVO").cast(pl.Utf8, strict=False),
+        pl.col("SEXO").cast(pl.Utf8, strict=False),
+        pl.col("TIPO_DOCUMENTO").cast(pl.Utf8, strict=False),
+        pl.col("PRIMER_APELLIDO").cast(pl.Utf8, strict=False),
+        pl.col("SEGUNDO_APELLIDO").cast(pl.Utf8, strict=False),
+        pl.col("PRIMER_NOMBRE").cast(pl.Utf8, strict=False),
+        pl.col("SEGUNDO_NOMBRE").cast(pl.Utf8, strict=False),
+        pl.col("EDAD").cast(pl.Utf8, strict=False),
+        pl.col("EDAD_AMD").cast(pl.Utf8, strict=False),
+        pl.col("CURSO_VIDA").cast(pl.Utf8, strict=False),
+        pl.col("ZONA").cast(pl.Utf8, strict=False),
+        pl.col("REGIMEN").cast(pl.Utf8, strict=False),
+        pl.col("DIRECCION").cast(pl.Utf8, strict=False),
+        pl.col("TELEFONO").cast(pl.Utf8, strict=False),
+        pl.col("CELULAR").cast(pl.Utf8, strict=False),
+        pl.col("CORREO").cast(pl.Utf8, strict=False),
+        pl.col("NOVEDAD").cast(pl.Utf8, strict=False),
+        pl.col("CUPS").cast(pl.Utf8, strict=False),
+        pl.col("motivo_cero").cast(pl.Utf8, strict=False),
+        pl.col("razon_no_agendado").cast(pl.Utf8, strict=False),
+        pl.col("PROFESIONAL").cast(pl.Utf8, strict=False),
+        pl.col("TIPO_CITA").cast(pl.Utf8, strict=False),
+        pl.col("PLAN").cast(pl.Utf8, strict=False),
+        pl.col("MES").cast(pl.Utf8, strict=False),
+        pl.col("SE_REALIZO").cast(pl.Utf8, strict=False),
+        
+        # Columnas que deben ser Date
+        pl.col("FECHA_NACIMIENTO").cast(pl.Date, strict=False),
+        pl.col("FECHA_INGRESO").cast(pl.Date, strict=False),
+        pl.col("FECHA_FIN").cast(pl.Date, strict=False),
+        pl.col("fecha_tope").cast(pl.Date, strict=False),
+        pl.col("FECHA_DE_ATENCION").cast(pl.Date, strict=False),
+        pl.col("FECHA_ATENCION").cast(pl.Date, strict=False),
+        
+        # Columnas que deben ser Int
+        pl.col("frecuencia_meses").cast(pl.Int16, strict=False),
+        pl.col("num_actividades").cast(pl.Int16, strict=False),
+        pl.col("actividad_num").cast(pl.Int16, strict=False),
+        pl.col("sub_actividad_num").cast(pl.Int16, strict=False),
+        pl.col("activity_seq").cast(pl.Int64, strict=False),
+        
+        # DOCUMENTO mantener como Float64
+        pl.col("DOCUMENTO").cast(pl.Float64, strict=False),
+    ])
+
+def build_base_medicamentos() -> pl.DataFrame:
+    carpeta_cerete = BASE / "MEDICAMENTOS_PYM" / "CERETE"
+    carpeta_sucre  = BASE / "MEDICAMENTOS_PYM" / "SUCRE"
+
+    base_cerete = _leer_archivos_medicamentos(carpeta_cerete, "CERETE")
+    base_sucre  = _leer_archivos_medicamentos(carpeta_sucre,  "SUCRE")
+
+    BASE_MEDICAMENTOS = pl.concat(
+        [base_cerete, base_sucre],
+        how="vertical",
+        rechunk=True,
+    )
+
+    if BASE_MEDICAMENTOS.is_empty():
+        print("[WARN] BASE_MEDICAMENTOS quedó vacía")
+        return BASE_MEDICAMENTOS
+
+    # Normalizar la columna de fecha
+    BASE_MEDICAMENTOS = BASE_MEDICAMENTOS.with_columns(
+        pl.col("Fecha ingreso")
+          .map_elements(_parse_fecha, return_dtype=pl.Date)
+          .alias("Fecha ingreso"),
+
+        # FECHA_ENTREGA = coalesce(`Fecha ingreso`)  →  si existiese otra fecha, la añades en el .coalesce
+        pl.col("Fecha ingreso").alias("FECHA_ENTREGA"),
+    )
+
+    return BASE_MEDICAMENTOS
+
+
+def fortificacion (BASE_MEDICAMENTOS,BASE_HISTORICA,BASE_PYM_GENERAL) -> pl.DataFrame:
+     
+    # Paso 1: Filtrar
+    base_filtered = BASE_MEDICAMENTOS.filter(
+        pl.col("Cod Producto").is_not_null()
+        & (
+            pl.col("Cod Producto").str.to_uppercase().str.contains("VITAMIX")
+            | pl.col("Cod Producto").str.to_uppercase().str.contains("A11AA01")
+        )
+    )
+    base_filtered.write_parquet(OUT / "base_filtered.parquet")     
+    # Paso 2: Agregar columnas
+    base_with_columns = (
+        base_filtered
+
+        # 1️⃣  Asegúrate de que FECHA_ENTREGA sea Date
+        .with_columns(
+            pl.col("FECHA_ENTREGA")
+            .str.strptime(pl.Date, "%Y-%m-%d", strict=False) 
+        )
+
+        # 2️⃣  Añade las columnas nuevas
+            .with_columns(
+                pl.lit("FORTIFICACIÓN CASERA CON MICRONUTRIENTES").alias("NOMBRE_TECNOLOGIA"),
+                pl.col("Documento").cast(pl.Utf8, strict=False).str.strip_chars().alias("DOCUMENTO"),
+                pl.col("FECHA_ENTREGA").alias("FECHA_ATENCION"),
+                pl.col("Profesional").cast(pl.Utf8, strict=False).alias("PROFESIONAL"),
+                pl.lit("ENTREGA MEDICAMENTO").alias("TIPO_CITA"),
+                pl.col("FECHA_ENTREGA").dt.strftime("%B %Y").str.to_uppercase().alias("MES"),
+            )
+        )
+    
+    # Paso 3: Seleccionar y limpiar
+    BASE_FORTIFICACION = (
+        base_with_columns
+        .select([
+            "DOCUMENTO","FECHA_ATENCION","PROFESIONAL","TIPO_CITA",
+            "NOMBRE_TECNOLOGIA","MES","REGIONAL"
+        ])
+        .drop_nulls(["DOCUMENTO"])
+        
+    )
+
+    tecnologias = (
+    BASE_HISTORICA
+    .select("NOMBRE_TECNOLOGIA")
+    .to_series()
+    .unique()
+    .to_list()            
+    )
+
+    FORTIFICACION_seq = (
+        BASE_FORTIFICACION
+        .with_columns(
+            pl.col("NOMBRE_TECNOLOGIA").cast(pl.String) 
+        )
+        .filter(pl.col("NOMBRE_TECNOLOGIA").is_in(tecnologias))
+        .sort(["DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"])
+        .with_columns(
+            (pl.cum_count("DOCUMENTO")
+            .over(["DOCUMENTO","NOMBRE_TECNOLOGIA"]) + 1
+            ).alias("activity_seq")
+        )
+    )
+
+    FORTIFICACION_seq = FORTIFICACION_seq.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+
+    BASE_PYM_GENERAL_seq = (
+        BASE_PYM_GENERAL
+        .filter(pl.col("SE_REALIZO") == "No")
+        .sort(["DOCUMENTO","NOMBRE_TECNOLOGIA"])
+        .with_columns(
+            (pl.cum_count("DOCUMENTO")
+            .over(["DOCUMENTO","NOMBRE_TECNOLOGIA"]) + 1
+            ).alias("activity_seq")
+        )
+    )  
+    BASE_PYM_GENERAL_seq = BASE_PYM_GENERAL_seq.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+
+    BASE_PYM_UPDATED = (
+    BASE_PYM_GENERAL_seq
+    .join(
+        FORTIFICACION_seq,
+        on=["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"],
+        how="left",
+        suffix="_fort",
+    )
+    .with_columns(
+        pl.when(pl.col("FECHA_ATENCION_fort").is_not_null())
+          .then(pl.lit("Sí")).otherwise(pl.col("SE_REALIZO"))
+          .alias("SE_REALIZO"),
+        pl.col("FECHA_ATENCION_fort").fill_null(pl.col("FECHA_ATENCION")).alias("FECHA_ATENCION"),
+        pl.col("PROFESIONAL_fort").fill_null(pl.col("PROFESIONAL")).alias("PROFESIONAL"),
+        pl.col("TIPO_CITA_fort").fill_null(pl.col("TIPO_CITA")).alias("TIPO_CITA"),
+        pl.col("MES_fort").fill_null(pl.col("MES")).alias("MES"),
+    )
+    .drop("FECHA_ATENCION_fort","PROFESIONAL_fort","TIPO_CITA_fort","REGIONAL_fort",
+          "MES_fort","activity_seq")
+    )
+
+    BASE_PYM_UPDATED = BASE_PYM_UPDATED.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    BASE_HISTORICA = BASE_HISTORICA.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    BASE_PYM_YES = BASE_PYM_GENERAL.filter(pl.col("SE_REALIZO") == "Sí")  
+
+    cols_base = [
+        "DOCUMENTO","NOMBRE_TECNOLOGIA","REGIONAL","frecuencia_meses","RANGO_EDAD",
+        "EDAD_QUE_TUVO","SEXO","TIPO_DOCUMENTO","PRIMER_APELLIDO","SEGUNDO_APELLIDO",
+        "PRIMER_NOMBRE","SEGUNDO_NOMBRE","FECHA_NACIMIENTO","EDAD","EDAD_AMD",
+        "CURSO_VIDA","ZONA","REGIMEN","DIRECCION","TELEFONO","CELULAR","CORREO",
+        "NOVEDAD","FECHA_INGRESO","FECHA_FIN","CUPS","num_actividades","motivo_cero",
+        "fecha_tope","razon_no_agendado","actividad_num","sub_actividad_num",
+        "FECHA_DE_ATENCION"
+    ] 
+
+    extra_activities = (
+        FORTIFICACION_seq
+        .join(
+            BASE_PYM_GENERAL_seq.select(["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"]),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"],
+            how="anti",
+        )
+        .join(
+            BASE_PYM_UPDATED.filter(pl.col("SE_REALIZO") == "Sí")
+                            .select("DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"),
+                            
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"],
+            how="anti",
+        )
+        .join(
+            BASE_HISTORICA.select(cols_base).unique(
+                subset=["DOCUMENTO","NOMBRE_TECNOLOGIA"]
+            ),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA"],
+            how="left",
+        )
+        .filter(pl.col("REGIONAL").is_not_null())
+        .with_columns(pl.lit("Sí").alias("SE_REALIZO"))
+        .drop("activity_seq")
+
+    )
+
+    BASE_PYM_GENERAL = pl.concat(
+        [BASE_PYM_YES, BASE_PYM_UPDATED, extra_activities],
+        how="diagonal",
+        rechunk=True,
+    )
+
+    BASE_PYM_GENERAL = BASE_PYM_GENERAL.with_columns(
+        pl.col("CELULAR").str.replace_all(r"[^0-9]", ""),
+    )
+
+    # (opcional) asegurar tipo Date en FECHA_ATENCION
+    BASE_PYM_GENERAL = BASE_PYM_GENERAL.with_columns(
+        pl.col("FECHA_ATENCION").cast(pl.Date, strict=False)
+    )
+    """
+    print(
+        BASE_PYM_GENERAL.group_by("SE_REALIZO").agg(pl.count().alias("filas"))
+    )
+    """
+    BASE_PYM_GENERAL.write_parquet(OUT / "BASE_PYM_GENERAL.parquet")
+
+    return BASE_PYM_GENERAL
+
+def base_preservativos (BASE_MEDICAMENTOS,BASE_HISTORICA,BASE_PYM_GENERAL) -> pl.DataFrame:
+
+    base_filtered = (
+        BASE_MEDICAMENTOS
+        .filter(
+            pl.col("Producto")
+              .cast(pl.Utf8, strict=False)
+              .str.strip_chars()
+              .str.to_uppercase()
+              .eq("PRESERVATIVOS")
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # 2. Normalizar fecha y añadir columnas fijas
+    # ------------------------------------------------------------------
+    base_with_columns = (
+        base_filtered
+        .with_columns(
+            _coerce_to_date(pl.col("FECHA_ENTREGA")).alias("FECHA_ENTREGA")
+        )
+        .with_columns(
+            pl.lit("FORTIFICACIÓN CASERA CON MICRONUTRIENTES").alias("NOMBRE_TECNOLOGIA"),
+            pl.col("Documento").cast(pl.Utf8, strict=False).str.strip_chars().alias("DOCUMENTO"),
+            pl.col("FECHA_ENTREGA").alias("FECHA_ATENCION"),
+            pl.col("Profesional").cast(pl.Utf8, strict=False).alias("PROFESIONAL"),
+            pl.lit("ENTREGA MEDICAMENTO").alias("TIPO_CITA"),
+            pl.col("FECHA_ENTREGA").dt.strftime("%B %Y").str.to_uppercase().alias("MES"),
+        )
+    )
+
+    # ------------------------------------------------------------------
+    # 3. Esquema reducido listo para secuenciar
+    # ------------------------------------------------------------------
+    BASE_PRESERVATIVOS = (
+        base_with_columns
+        .select(
+            "DOCUMENTO", "FECHA_ATENCION", "PROFESIONAL", "TIPO_CITA",
+            "NOMBRE_TECNOLOGIA", "MES", "REGIONAL",
+        )
+        .drop_nulls(["DOCUMENTO"])
+    )
+
+    # ------------------------------------------------------------------
+    # 4. Numeración incremental por paciente‑tecnología
+    # ------------------------------------------------------------------
+    tecnologias = (
+        BASE_HISTORICA.select("NOMBRE_TECNOLOGIA").to_series().unique().to_list()
+    )
+
+    PRESERVATIVOS_seq = (
+        BASE_PRESERVATIVOS
+        .filter(pl.col("NOMBRE_TECNOLOGIA").is_in(tecnologias))
+        .sort(["DOCUMENTO", "NOMBRE_TECNOLOGIA", "FECHA_ATENCION"])
+        .with_columns(
+            (pl.cum_count("DOCUMENTO")        # ← pasa al menos un nombre
+            .over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"]) + 1
+            ).alias("activity_seq")
+        )
+        .with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    )
+
+    # ------------------------------------------------------------------
+    # 5. Filas aún no realizadas en BASE_PYM_GENERAL
+    # ------------------------------------------------------------------
+    BASE_PYM_GENERAL_seq = (
+        BASE_PYM_GENERAL
+        .filter(pl.col("SE_REALIZO") == "No")
+        .sort(["DOCUMENTO","NOMBRE_TECNOLOGIA"])
+        .with_columns(
+            (pl.cum_count("DOCUMENTO")        # ← pasa al menos un nombre
+            .over(["DOCUMENTO", "NOMBRE_TECNOLOGIA"]) + 1
+            ).alias("activity_seq")
+        )
+        .with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    )
+    BASE_PYM_GENERAL_seq = BASE_PYM_GENERAL_seq.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    # ------------------------------------------------------------------
+    # 6. Join 1‑a‑1 → BASE_PYM_UPDATED
+    # ------------------------------------------------------------------
+    BASE_PYM_UPDATED = (
+        BASE_PYM_GENERAL_seq
+        .join(
+            PRESERVATIVOS_seq,
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"],
+            how="left",
+            suffix="_pres",
+        )
+        .with_columns(
+            pl.when(pl.col("FECHA_ATENCION_pres").is_not_null())
+              .then(pl.lit("Sí")).otherwise(pl.col("SE_REALIZO"))
+              .alias("SE_REALIZO"),
+            pl.col("FECHA_ATENCION_pres").fill_null(pl.col("FECHA_ATENCION")).alias("FECHA_ATENCION"),
+            pl.col("PROFESIONAL_pres").fill_null(pl.col("PROFESIONAL")).alias("PROFESIONAL"),
+            pl.col("TIPO_CITA_pres").fill_null(pl.col("TIPO_CITA")).alias("TIPO_CITA"),
+            pl.col("MES_pres").fill_null(pl.col("MES")).alias("MES"),
+        )
+        .drop("FECHA_ATENCION_pres","PROFESIONAL_pres","TIPO_CITA_pres",
+              "MES_pres","activity_seq")
+        .with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    )
+
+    # ------------------------------------------------------------------
+    # 7. Filas ya realizadas + actividades extra
+    # ------------------------------------------------------------------
+    BASE_PYM_YES = BASE_PYM_GENERAL.filter(pl.col("SE_REALIZO") == "Sí")
+    BASE_PYM_UPDATED = BASE_PYM_UPDATED.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+    BASE_HISTORICA = BASE_HISTORICA.with_columns(pl.col("DOCUMENTO").cast(pl.Float64, strict=False))
+
+    cols_base = [
+        # … mismo listado que en fortificacion …
+        "DOCUMENTO","NOMBRE_TECNOLOGIA","REGIONAL","frecuencia_meses","RANGO_EDAD",
+        "EDAD_QUE_TUVO","SEXO","TIPO_DOCUMENTO","PRIMER_APELLIDO","SEGUNDO_APELLIDO",
+        "PRIMER_NOMBRE","SEGUNDO_NOMBRE","FECHA_NACIMIENTO","EDAD","EDAD_AMD",
+        "CURSO_VIDA","ZONA","REGIMEN","DIRECCION","TELEFONO","CELULAR","CORREO",
+        "NOVEDAD","FECHA_INGRESO","FECHA_FIN","CUPS","num_actividades","motivo_cero",
+        "fecha_tope","razon_no_agendado","actividad_num","sub_actividad_num",
+        "FECHA_DE_ATENCION",
+    ]
+
+    extra_activities = (
+        PRESERVATIVOS_seq
+        .join(
+            BASE_PYM_GENERAL_seq.select(["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"]),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","activity_seq"], how="anti",
+        )
+        .join(
+            BASE_PYM_UPDATED.filter(pl.col("SE_REALIZO") == "Sí")
+                            .select("DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA","FECHA_ATENCION"], how="anti",
+        )
+        .join(
+            BASE_HISTORICA.select(cols_base).unique(
+                subset=["DOCUMENTO","NOMBRE_TECNOLOGIA"]
+            ),
+            on=["DOCUMENTO","NOMBRE_TECNOLOGIA"], how="left",
+        )
+        .filter(pl.col("REGIONAL").is_not_null())
+        .with_columns(pl.lit("Sí").alias("SE_REALIZO"))
+        .drop("activity_seq")
+    )
+
+    # ------------------------------------------------------------------
+    # 8. Concatenar y normalizar
+    # ------------------------------------------------------------------
+    BASE_PYM_GENERAL = pl.concat(
+        [BASE_PYM_YES, BASE_PYM_UPDATED, extra_activities],
+        how="diagonal",
+        rechunk=True,
+    ).with_columns(
+        pl.col("CELULAR").str.replace_all(r"[^0-9]", ""),
+        pl.col("FECHA_ATENCION").cast(pl.Date, strict=False),
+    )
+    BASE_PYM_GENERAL.write_parquet("BASE_PYM_GENERAL.parquet")
+    return BASE_PYM_GENERAL

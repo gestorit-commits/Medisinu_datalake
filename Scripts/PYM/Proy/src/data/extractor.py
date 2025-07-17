@@ -2,11 +2,14 @@ import pandas as pd
 import polars as pl
 from pathlib import Path
 import glob
-from datetime import date
+from datetime import date, datetime
 from dateutil.relativedelta import relativedelta
 from polars import DataFrame
-from typing import Dict, Iterable, List, Sequence
+from typing import Dict, Iterable, List, Sequence, Optional
 from src.settings.const import schema_sucre, schema_cerete
+from datetime import datetime
+from dateutil import parser as dt_parser
+
 
 
 DATETIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -147,3 +150,108 @@ def _months_diff(start: date, end: date) -> int:
 def _concat_sorted_unique(valores: Sequence[str]) -> str:
     """Devuelve 'a, b, c' sin duplicados y ordenados alfabéticamente."""
     return ", ".join(sorted(set(valores)))
+
+def read_plantillas_citas(path_xlsx: Path) -> pl.DataFrame:
+    """
+    - Salta las primeras 5 filas (skiprows=5)
+    - Elimina las columnas 3,4,6,7,8,9,10 y 12 (posiciones 1‑based en R →
+      0‑based en pandas son 2,3,5,6,7,8,9,11)
+    - Añade columna 'Mes' con el nombre del archivo (sin extensión)
+    """
+    pdf = pd.read_excel(path_xlsx, skiprows=5, engine="calamine")
+    cols_to_drop = [0,3,4,6,7, 8, 9, 10, 12]              
+    pdf = pdf.drop(pdf.columns[cols_to_drop], axis=1)
+    df = pl.from_pandas(pdf)
+    df = df.with_columns(pl.all().cast(pl.Utf8))
+    df = df.with_columns(pl.lit(path_xlsx.stem).alias("Mes"))
+    return df
+
+def _parse_fecha(s: str | None):
+    if not s or str(s).strip() == "":
+        return None
+    for fmt in ("%d/%m/%Y %I:%M %p", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    # fallback al parser libre
+    try:
+        return dt_parser.parse(s, dayfirst=True).date()
+    except Exception:
+        return None
+    
+def _parse_ddmmyyyy(d: str | None):
+    if d is None or str(d).strip() == "":
+        return None
+    try:
+        return datetime.strptime(d, "%d/%m/%Y").date()
+    except ValueError:
+        try:
+            return dt_parser.parse(d, dayfirst=True).date()
+        except Exception:
+            return None    
+        
+#BASE MEDICAMENTOS
+
+def _leer_xlsx(path: Path) -> pl.DataFrame:
+    """
+    Lee un xlsx con pandas y devuelve un DataFrame Polars
+    conservando los encabezados originales.
+    """
+    pdf = pd.read_excel(path)           # sin skiprows
+    df  = pl.from_pandas(pdf)
+    df = df.with_columns(pl.all().cast(pl.Utf8))
+    return df
+
+
+def _leer_archivos_medicamentos(carpeta: Path, regional: str) -> pl.DataFrame:
+    """
+    Recorre todos los .xlsx de 'carpeta', los une y añade columnas:
+      - MES      : nombre del archivo (sin extensión) en mayúsculas
+      - REGIONAL : parámetro recibido
+    """
+    archivos = sorted(carpeta.glob("*.xlsx"))
+    if not archivos:
+        print(f"[WARN] Carpeta {carpeta} sin archivos .xlsx")
+        return pl.DataFrame()
+
+    dfs = []
+    for archivo in archivos:
+        df = _leer_xlsx(archivo).with_columns(
+            pl.lit(archivo.stem.upper()).alias("MES"),
+            pl.lit(regional).alias("REGIONAL")
+        )
+        dfs.append(df)
+
+    return pl.concat(dfs, how="vertical", rechunk=True)
+
+
+def _parse_fecha_medicamento(fecha_str: Optional[str]) -> Optional[datetime.date]:  # type: ignore
+    """Parsea 'dd/mm/YYYY HH:MM:SS' ➜ date; acepta None/celdas vacías."""
+    if fecha_str is None or str(fecha_str).strip() == "":
+        return None
+    try:
+        return datetime.strptime(str(fecha_str), "%d/%m/%Y %H:%M:%S").date()
+    except ValueError:
+        try:
+            # algunos archivos vienen solo 'dd/mm/YYYY'
+            return datetime.strptime(str(fecha_str), "%d/%m/%Y").date()
+        except ValueError:
+            return None
+
+
+def _coerce_to_date(expr: pl.Expr, fmt: str = "%Y-%m-%d") -> pl.Expr:
+    """
+    Devuelve una expresión Date:
+      • Si la columna YA es Date → se mantiene.
+      • Si es string → intenta cast y luego strptime si quedó null.
+      • Si es datetime → lo baja a Date.
+    """
+    return (
+        # 1) este cast no rompe nada: Date→Date, Datetime→Date, Str→null
+        expr.cast(pl.Date, strict=False)
+        # 2) lo que siga en null (strings) lo parseamos con el formato dado
+        .fill_null(
+            expr.str.strptime(pl.Date, fmt, strict=False)
+        )
+    )      

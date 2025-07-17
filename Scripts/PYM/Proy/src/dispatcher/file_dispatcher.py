@@ -57,3 +57,4 @@ reglas_adolescencia     = pl.read_parquet(BASE /"REGLAS"/ "reglas_adolescencia.p
 reglas_juventud         = pl.read_parquet(BASE /"REGLAS"/ "reglas_juventud.parquet")
 reglas_adultez          = pl.read_parquet(BASE /"REGLAS"/ "reglas_adultez.parquet")
 reglas_vejez            = pl.read_parquet(BASE /"REGLAS"/ "reglas_vejez.parquet")
+
