@@ -8,3 +8,4 @@ tqdm
 fastexcel
 sqlalchemy
 pyodbc
+python-calamine
