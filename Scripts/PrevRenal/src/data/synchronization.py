@@ -8,7 +8,7 @@ load_dotenv()
 
 TABLE = os.getenv('TABLE')
 
-id_col = ['Test']
+id_col = 'NUMERO_DE_ATENCION'
 
 
 def delete_rows(rows:pl.DataFrame, engine) -> None:

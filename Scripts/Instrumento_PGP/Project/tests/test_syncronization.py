@@ -13,7 +13,7 @@ from data.synchronization import sync_database
 class SyncTest(unittest.TestCase):
  
     def setUp(self):
-        #data.write_database(TABLE, engine, if_table_exists='append')
+        
         self.df_1 = df_1.clone()
         self.df_2 = df_2.clone()
         return super().setUp()
