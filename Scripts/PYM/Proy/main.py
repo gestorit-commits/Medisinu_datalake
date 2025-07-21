@@ -26,7 +26,7 @@ def timer(msg: str):
     start = time.perf_counter()
     yield
     elapsed = time.perf_counter() - start
-    print(f"⏱️  {msg:<35} {elapsed:8.2f} s")
+    print(f"  {msg:<35} {elapsed:8.2f} s")
 
 with timer("Completo"):
     with timer("Personas"):

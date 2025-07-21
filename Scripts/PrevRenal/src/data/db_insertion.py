@@ -1,28 +1,19 @@
-from dotenv import load_dotenv
-import polars as pl
-import pandas as pd
-from sqlalchemy.pool import NullPool
-from sqlalchemy import create_engine, text
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import List, Dict
 import os
-import time
-import numpy as np
-from datetime import datetime
 import threading
+from typing import Dict,List
+import pandas as pd
+import polars as pl
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
+from dotenv import load_dotenv
+import time
  
 load_dotenv()
  
-USER = os.getenv('USER')
-PASSWORD = os.getenv('PASSWORD')
-SERVER = os.getenv('SERVER')
-DATABASE = os.getenv('DATABASE')
-TABLE = os.getenv('TABLE')
  
-connection_string = (
-    f"mssql+pyodbc://{USER}:{PASSWORD}@{SERVER}/{DATABASE}"
-    "?driver=ODBC+Driver+17+for+SQL+Server&fast_executemany=True"
-)
+ 
+TABLE = os.getenv('TABLE')
  
 print_lock = threading.Lock()
  
@@ -87,7 +78,7 @@ def analyze_dataframe_for_sql(df: pd.DataFrame) -> Dict[str, str]:
    
     return sql_types
  
-def create_table_with_optimal_schema(df: pd.DataFrame) -> bool:
+def create_table_with_optimal_schema(df: pd.DataFrame, connection_string: str) -> bool:
     """
     Creates or replaces the table with an optimal schema based on the DataFrame.
     Args:
@@ -97,6 +88,9 @@ def create_table_with_optimal_schema(df: pd.DataFrame) -> bool:
     """
     try:
         thread_safe_print("Creating table with optimal schema...")
+        engine = create_engine(
+            connection_string
+        )
        
        
         sql_types = analyze_dataframe_for_sql(df)
@@ -116,8 +110,6 @@ def create_table_with_optimal_schema(df: pd.DataFrame) -> bool:
         thread_safe_print(f"Generated CREATE TABLE statement:")
         thread_safe_print(create_sql)
        
-       
-        engine = create_engine(connection_string, poolclass=NullPool)
        
         with engine.connect() as connection:
            
@@ -148,58 +140,7 @@ def create_table_with_optimal_schema(df: pd.DataFrame) -> bool:
         if 'engine' in locals():
             engine.dispose()
  
-def clean_date_columns(df: pd.DataFrame, thread_id: int = 0) -> pd.DataFrame:
-    """
-    Clean and convert date columns for SQL Server - ONLY DATES
-    Args:
-        df (pd.DataFrame): The DataFrame to clean.
-        thread_id (int): Thread ID for logging.
-    Returns:
-        pd.DataFrame: The cleaned DataFrame with date columns converted.
-    """
-    df = df.copy()
-    thread_safe_print(f"[Thread {thread_id}] Cleaning date columns...")
-   
-    date_columns = [col for col in df.columns if 'FECHA' in col or col in ['PROXIMA_CONSULTA']]
-   
-    for col in date_columns:
-        if col in df.columns:
-            df[col] = df[col].astype(str)
-           
-            try:
-                df[col] = pd.to_datetime(df[col], errors='coerce', format='%Y-%m-%d')
-                thread_safe_print(f"[Thread {thread_id}] Converted {col} to datetime")
-            except:
-                try:
-                    df[col] = pd.to_datetime(df[col], errors='coerce', infer_datetime_format=True)
-                    thread_safe_print(f"[Thread {thread_id}] Converted {col} with infer_datetime_format")
-                except:
-                    thread_safe_print(f"[Thread {thread_id}] Failed to convert {col}, setting to None")
-                    df[col] = None
-   
-    return df
- 
-def clean_chunk_data(chunk: pd.DataFrame, thread_id: int) -> pd.DataFrame:
-    """
-    Clean the chunk data for SQL Server - ONLY DATES
-    Args:
-        chunk (pd.DataFrame): The chunk of data to clean.
-        thread_id (int): Thread ID for logging.
-    Returns:
-        pd.DataFrame: The cleaned chunk with date columns converted.
-    """
-    thread_safe_print(f"[Thread {thread_id}] Starting data cleaning (dates only)...")
-   
-    chunk = chunk.copy()
-   
-   
-    chunk = clean_date_columns(chunk, thread_id)
-   
-    thread_safe_print(f"[Thread {thread_id}] Data cleaning completed")
-   
-    return chunk
- 
-def save_to_sql(df: pl.DataFrame) -> None:
+def save_to_sql(df: pl.DataFrame,  connection_string: str) -> None:
     """
     Save a Polars DataFrame to SQL database using multithreading.
     Args:
@@ -209,22 +150,23 @@ def save_to_sql(df: pl.DataFrame) -> None:
     """
     try:
         start_time = time.time()
+ 
        
         thread_safe_print(f"Converting Polars DataFrame with {len(df)} rows and {len(df.columns)} columns to Pandas...")
        
         df = df.to_pandas()
         convert_time = time.time() - start_time
         thread_safe_print(f'DataFrame converted to Pandas in {convert_time:.2f} seconds')
-       
-       
-        if not create_table_with_optimal_schema(df):
+ 
+ 
+        if not create_table_with_optimal_schema(df, connection_string):
             thread_safe_print("Failed to create table with optimal schema. Aborting.")
             return
        
        
-        chunk_size = 25
+        chunk_size = 1000
         max_workers = 8
-             
+ 
         chunks: List = [df[i:i + chunk_size] for i in range(0, len(df), chunk_size)]
         thread_safe_print(f"Splitting DataFrame into {len(chunks)} chunks of size {chunk_size}")
        
@@ -234,7 +176,7 @@ def save_to_sql(df: pl.DataFrame) -> None:
        
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_chunk = {
-                executor.submit(insert_chunk, chunk, i + 1): (chunk, i + 1)
+                executor.submit(insert_chunk, chunk, i + 1, connection_string): (chunk, i + 1)
                 for i, chunk in enumerate(chunks)
             }
            
@@ -306,7 +248,7 @@ def save_to_sql(df: pl.DataFrame) -> None:
         thread_safe_print(f"Error details: {str(e)}")
         return
  
-def insert_chunk(chunk: pd.DataFrame, chunk_id: int) -> dict:
+def insert_chunk(chunk: pd.DataFrame, chunk_id: int, connection_string: str) -> dict:
     """
     Inserts a chunk of data using multithreading optimization
     Args:
@@ -320,13 +262,7 @@ def insert_chunk(chunk: pd.DataFrame, chunk_id: int) -> dict:
    
     try:
         thread_safe_print(f"[Thread {thread_id}] [Chunk {chunk_id}] Starting insertion of {len(chunk)} rows...")
-       
-       
-        chunk = clean_chunk_data(chunk, thread_id)
-       
-        thread_safe_print(f"[Thread {thread_id}] [Chunk {chunk_id}] Data cleaned successfully")
-       
-       
+         
         engine = create_engine(
             connection_string,
             poolclass=NullPool,
@@ -375,4 +311,5 @@ def insert_chunk(chunk: pd.DataFrame, chunk_id: int) -> dict:
     finally:
         if 'engine' in locals():
             engine.dispose()
+ 
  
