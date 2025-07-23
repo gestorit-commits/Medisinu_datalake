@@ -24,8 +24,7 @@ __pycache__/
 # Archivos de bases de datos temporales
 *.sqlite3
 
-# Archivos parquets
-*.parquet
+
 
 # Paquetes comprimidos
 *.zip
