@@ -86,14 +86,14 @@ def gomedisys_database_extractor():
             logger.info(f"Found {len(table_names)} tables: {table_names[:5]}{'...' if len(table_names) > 5 else ''}")
             
             logger.info("Data extraction completed")
-            result = f"Found {len(table_names)} tables successfully"
-            
+            logger.info(f"Found {len(table_names)} tables successfully")
+
         finally:
             
             spark.stop()
             logger.info("Spark session closed")
             
-        return result
+        return table_names
     
 
 

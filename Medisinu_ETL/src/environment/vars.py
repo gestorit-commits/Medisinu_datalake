@@ -115,8 +115,9 @@ def get_database_config(database_name=None):
     Returns:
         dict: Dictionary with URL and properties for Spark JDBC
     """
+    url = os.getenv("GOM_URL")
     return {
-        "url": get_jdbc_url(database_name),
+        "url": url,
         "properties": GOM_PROPERTIES
     }
 

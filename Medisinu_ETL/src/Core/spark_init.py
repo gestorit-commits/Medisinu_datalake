@@ -2,7 +2,7 @@ import os
 from typing import Optional, Dict 
 from enum import Enum 
 
-from src.environment.vars import JAVA_HOME, SPARK_HOME, HADOOP_HOME, JAR_PATH
+from src.environment.vars import JAVA_HOME
 
 
 if JAVA_HOME:
