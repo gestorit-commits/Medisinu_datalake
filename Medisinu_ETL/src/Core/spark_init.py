@@ -1,15 +1,24 @@
 import os 
-#import findspark
 from typing import Optional, Dict 
 from enum import Enum 
 
-from src.environment.vars import JAVA_HOME, SPARK_HOME, HADOOP_HOME,JAR_PATH
+from src.environment.vars import JAVA_HOME, SPARK_HOME, HADOOP_HOME, JAR_PATH
 
-os.environ["JAVA_HOME"] = JAVA_HOME
-os.environ["SPARK_HOME"] = SPARK_HOME
-os.environ["HADOOP_HOME"] = HADOOP_HOME
 
-#findspark.init(SPARK_HOME)
+if JAVA_HOME:
+    os.environ["JAVA_HOME"] = JAVA_HOME
+    print(f"JAVA_HOME configurado: {JAVA_HOME}")
+    
+    
+    java_bin = os.path.join(JAVA_HOME, 'bin', 'java')
+    if not os.path.exists(java_bin):
+        print(f"ADVERTENCIA: No se encontró Java en {java_bin}")
+    else:
+        print(f"Java encontrado en: {java_bin}")
+else:
+    print("ADVERTENCIA: JAVA_HOME no está configurado")
+
+
 
 from pyspark import SparkConf
 from pyspark.sql import SparkSession 
@@ -40,16 +49,20 @@ def init_spark(
     """
     try:
 
-        logger.info(f"JAVA_HOME {JAVA_HOME}")
-        logger.info(f"SPARK_HOME {SPARK_HOME}")
-        logger.info(f"HADOOP_HOME {HADOOP_HOME}")
-        logger.info(f"JAR_PATH {JAR_PATH}")
-
+        logger.info(f"JAVA_HOME: {JAVA_HOME}")
+        logger.info("Configuración Docker - usando PySpark con packages de Maven")
 
         conf = SparkConf().setAppName(f"Medisinu : {work_flow_name}")
-        conf.set("spark.jars", JAR_PATH)
-        conf.set("spark.driver.extraClassPath", JAR_PATH)
-
+        
+        
+        conf.set("spark.driver.host", "localhost")
+        conf.set("spark.driver.port", "0")  
+        conf.set("spark.driver.memory", "1g")
+        conf.set("spark.executor.memory", "1g")
+        conf.set("spark.sql.adaptive.enabled", "true")
+        conf.set("spark.sql.adaptive.coalescePartitions.enabled", "true")
+        
+        
         builder = SparkSession.builder.appName(work_flow_name).config(conf=conf)
 
         if session_type == SessionType.LOCAL_FILES:
@@ -61,12 +74,19 @@ def init_spark(
             if not blob_account or not blob_key:
                 raise ValueError("Blob account and key must be provided for BLOB_STORAGE session type.")
 
-            builder = builder.config("spark.jars.packages",
-                                   "org.apache.hadoop:hadoop-azure:3.3.1,com.microsoft.azure:azure-storage:8.6.6") \
+            
+            packages = [
+                "org.apache.hadoop:hadoop-azure:3.3.1",
+                "com.microsoft.azure:azure-storage:8.6.6", 
+                "com.microsoft.sqlserver:mssql-jdbc:12.10.0.jre11"
+            ]
+            
+            builder = builder.config("spark.jars.packages", ",".join(packages)) \
                             .config(f"spark.hadoop.fs.azure.account.key.{blob_account}.blob.core.windows.net", blob_key)
             
             if logger:
-                logger.info("Configuring Spark Session for Azure Blob Storage")
+                logger.info("Configurando Spark para Azure Blob Storage (Docker)")
+                logger.info(f"Packages: {', '.join(packages)}")
 
         else:
             raise ValueError(f"Unsupported session type: {session_type}")
@@ -113,8 +133,7 @@ def close_spark(spark: SparkSession):
 
 def basic_spark_session() -> SparkSession:
     """
-    Initializes a basic Spark session with default configurations.
+    Initializes a basic Spark session with default configurations for Docker.
     """
-    findspark.init()
     conf = SparkConf().setAppName("Medisinu")
     return SparkSession.builder.config(conf=conf).getOrCreate()
