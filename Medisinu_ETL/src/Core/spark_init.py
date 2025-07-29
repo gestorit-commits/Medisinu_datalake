@@ -7,16 +7,16 @@ from src.environment.vars import JAVA_HOME, SPARK_HOME, HADOOP_HOME, JAR_PATH
 
 if JAVA_HOME:
     os.environ["JAVA_HOME"] = JAVA_HOME
-    print(f"JAVA_HOME configurado: {JAVA_HOME}")
+    print(f"JAVA_HOME configured: {JAVA_HOME}")
     
     
     java_bin = os.path.join(JAVA_HOME, 'bin', 'java')
     if not os.path.exists(java_bin):
-        print(f"ADVERTENCIA: No se encontró Java en {java_bin}")
+        print(f"WARNING: Java not found at {java_bin}")
     else:
-        print(f"Java encontrado en: {java_bin}")
+        print(f"Java found at: {java_bin}")
 else:
-    print("ADVERTENCIA: JAVA_HOME no está configurado")
+    print("WARNING: JAVA_HOME is not configured")
 
 
 
@@ -50,7 +50,7 @@ def init_spark(
     try:
 
         logger.info(f"JAVA_HOME: {JAVA_HOME}")
-        logger.info("Configuración Docker - usando PySpark con packages de Maven")
+        logger.info("Configuring Docker - using PySpark with Maven packages")
 
         conf = SparkConf().setAppName(f"Medisinu : {work_flow_name}")
         
@@ -85,7 +85,7 @@ def init_spark(
                             .config(f"spark.hadoop.fs.azure.account.key.{blob_account}.blob.core.windows.net", blob_key)
             
             if logger:
-                logger.info("Configurando Spark para Azure Blob Storage (Docker)")
+                logger.info("Configuring Spark for Azure Blob Storage (Docker)")
                 logger.info(f"Packages: {', '.join(packages)}")
 
         else:
