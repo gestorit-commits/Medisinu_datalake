@@ -87,7 +87,7 @@ def gomedisys_database_extractor():
         try:
             
             all_table_names = collect_table_names_simple(spark, logger)
-            table_names = all_table_names
+            table_names = all_table_names[:2]
             logger.info(f"Found {len(table_names)} tables: {table_names[:5]}{'...' if len(table_names) > 5 else ''}")
             
             logger.info("Data extraction completed")

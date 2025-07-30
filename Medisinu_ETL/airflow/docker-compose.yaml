@@ -82,6 +82,7 @@ x-airflow-common:
     - ${AIRFLOW_PROJ_DIR:-.}/config:/opt/airflow/config
     - ${AIRFLOW_PROJ_DIR:-.}/plugins:/opt/airflow/plugins
     - ${AIRFLOW_PROJ_DIR:-.}/../src:/opt/medisinu_etl/src
+    - ${AIRFLOW_PROJ_DIR:-.}/../data:/opt/medisinu_etl/data
     - ${AIRFLOW_PROJ_DIR:-.}/../.env:/opt/medisinu_etl/.env
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on:

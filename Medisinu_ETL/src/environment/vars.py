@@ -88,6 +88,9 @@ GOM_PROPERTIES = {
     "driver": DB_DRIVER
 }
 
+
+# Ejecucion_PGP_DataSource
+PGP_EJECUTION_DATA_SOURCE = Path("/opt/medisinu_etl/data/excels/Ejecucion")
 def get_jdbc_url(database_name=None):
     """
     Builds the JDBC URL for SQL Server.
