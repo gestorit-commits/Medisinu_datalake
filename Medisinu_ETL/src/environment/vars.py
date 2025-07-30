@@ -66,8 +66,10 @@ JAVA_HOME = find_java_home()
 print(f"Java detected at: {JAVA_HOME}")
 
 # GOMEDYSIS DATABASE CONFIGURATION
-ACCOUNT = os.getenv("ACC")
+ACCOUNT = os.getenv("ACCOUNT_NAME")
 KEY = os.getenv("KEY")
+
+GOM_URL = os.getenv("GOM_URL")
 
 # SQL Server Database Configuration
 DB_HOST = os.getenv("GOM_HOST")
@@ -76,6 +78,7 @@ DB_PASSWORD = os.getenv("GOM_PASSWORD")
 DB_DRIVER = os.getenv("GOM_DRIVER")
 DB_PORT = os.getenv("GOM_PORT", "1433")
 DB_DATABASE = os.getenv("GOM_DATABASE")  
+
 
 
 # Gomedisys JDBC Properties
@@ -121,12 +124,18 @@ def get_database_config(database_name=None):
         "properties": GOM_PROPERTIES
     }
 
+def get_blob_url():
+    """Returns the URL from Blob Storage
+    Returns:
+        str: Blob Storage URL
+    """
+    return os.getenv("BLOB_URL")
+
 def ensure_environment():
     """
     Ensure that the environment variables are set.
     """
-    if not ACCOUNT or not KEY:
-        print(env_path)
+    if not ACCOUNT or not KEY or not GOM_URL:
         raise EnvironmentError(f"Environment variables ACCOUNT and KEY must be set. PATH: {env_path}")
     else:
-        return ACCOUNT, KEY
+        return ACCOUNT, KEY, GOM_URL

@@ -1,6 +1,8 @@
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import List
 import logging
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 
 
@@ -14,13 +16,15 @@ from airflow.decorators import dag, task
 
 from src.Core.spark_init import init_spark, SessionType
 from src.Extractor.db_extractors import collect_table_names_simple
-from src.environment.vars import ensure_environment
+from src.environment.vars import ensure_environment,get_blob_url, GOM_PROPERTIES
+from src.Utils.db_utils import calculate_workers
+from src.Utils.microsoft_utils import insert_database_into_blob, test_connection_to_blob
 
 def create_spark_session(work_flow_name: str, logger):
     """
     Helper function to create a Spark session with consistent configuration.
     """
-    ACCOUNT, KEY = ensure_environment()
+    ACCOUNT, KEY, GOMURL = ensure_environment()
     return init_spark(
         work_flow_name=work_flow_name,
         session_type=SessionType.BLOB_STORAGE,
@@ -82,7 +86,8 @@ def gomedisys_database_extractor():
         
         try:
             
-            table_names = collect_table_names_simple(spark, logger)
+            all_table_names = collect_table_names_simple(spark, logger)
+            table_names = all_table_names
             logger.info(f"Found {len(table_names)} tables: {table_names[:5]}{'...' if len(table_names) > 5 else ''}")
             
             logger.info("Data extraction completed")
@@ -95,13 +100,62 @@ def gomedisys_database_extractor():
             
         return table_names
     
+    @task
+    def insertion_to_blob_storage(table_names : List[str]) -> None:
+        """
+        Task to insert extracted data into Azure Blob Storage.
+        Args:
+            - table_names (List[str]) : List of table names to insert into Blob Storage.
+        """
+        logger.info("inserting data into Azure Blob Storage")
+        spark = create_spark_session("Gomedisys_database_extraction_insert", logger)
+        
+        
+        ACCOUNT, KEY, GOMURL = ensure_environment()
+        spark.conf.set(f"fs.azure.account.key.{ACCOUNT}.blob.core.windows.net", KEY)
+        
+        url = get_blob_url()
+        test_connection_to_blob(spark,url,logger)
+        
+        max_workers = calculate_workers(task_type="io_bound")
+        logger.info(f"Using {max_workers} workers for {len(table_names)} tables")
+        
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            
+            futures = []
+            
+            for table_name in table_names:
+                
+                future = executor.submit(
+                    insert_database_into_blob, 
+                    spark=spark, 
+                    table_name=table_name, 
+                    url=GOMURL,  
+                    blob_path=f"{url}/{table_name}",
+                    properties=GOM_PROPERTIES,  
+                    logger=logger
+                )
+                futures.append(future)
+            
+            for i, future in enumerate(futures):
+                try:
+                    result = future.result()
+                    logger.info(f"Table {table_names[i]} processing completed: {result}")
+                except Exception as e:
+                    logger.error(f"Error processing table {table_names[i]}: {str(e)}")
+                    raise e
+        
+        spark.stop()
+        logger.info("Data insertion completed successfully")
+        return "Data insertion to Blob Storage completed successfully"
 
 
     spark_verification = get_spark_session()
     table_name_extraction = extract_table_names()
+    insertion = insertion_to_blob_storage(table_name_extraction)
 
 
-    spark_verification >> table_name_extraction
+    spark_verification >> table_name_extraction >> insertion
 
 gomedisys_dag = gomedisys_database_extractor()
 
