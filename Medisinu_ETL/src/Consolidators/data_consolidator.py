@@ -1,20 +1,88 @@
-from typing import List
+from typing import List, Dict, Optional
+from logging import Logger
 
-from pyspark.sql import DataFrame,SparkSession
+from pyspark.sql import DataFrame as SparkDataFrame
+from pandas import DataFrame as PandasDataFrame
+import pandas as pd
+from pyspark.sql import SparkSession
 
+from src.Extractor.excel_extractors import excel_dispatcher
 
-def consolidate_excel__data(Path_Files : List[str], spark:SparkSession) -> DataFrame:
+def consolidate_excel_data(
+    spark: SparkSession,
+    file_paths: List[str],
+    columns_name: List[str],
+    columns_index: Optional[List[int]] = None,
+    sheets: Optional[Dict[str, List[int]]] = None,
+    logger: Optional[Logger] = None
+) -> SparkDataFrame:
     """
-    Consolidates data from multiple Excel files into a single Dataframe.
+    Consolidates data from multiple Excel files into a single DataFrame.
+
     Args:
-        - Path_Files (List[str]): List of file paths to Excel files.
-        - spark (SparkSession): Spark session to use for data processing.
+        spark (SparkSession): The Spark session to use for DataFrame operations.
+        file_paths (List[str]): List of file paths to the Excel files.
+        columns_name (List[str]): List of column names for the final DataFrame.
+        columns_index (Optional[List[int]]): List of column indices to select.
+        sheets (Optional[Dict[str, List[int]]]): Dictionary mapping sheet names to column indices.
+        logger (Optional[Logger]): Logger for logging messages.
+
     Returns:
-        - DataFrame: Consolidated DataFrame containing data from all Excel files.
+        SparkDataFrame: A consolidated DataFrame containing data from all specified sheets and columns.
     """
+   
+    df_final = PandasDataFrame(columns=columns_name)
+    
+    if logger:
+        logger.info(f"Processing {len(file_paths)} files with sheets: {sheets}")
+    
+    
+    for file_path in file_paths:
+        if sheets is not None:
+            
+            for sheet_name, columns in sheets.items():
+                try:
+                    df = excel_dispatcher(
+                        file_path=file_path,
+                        sheet_name=sheet_name,
+                        columns=columns,
+                        columns_titles=columns_name,  
+                        re_order_columns=True,      
+                        logger=logger
+                    )
+                    
 
-    try:
-        pass
+                    df_final = pd.concat([df_final, df], ignore_index=True)
+                    
+                    if logger:
+                        logger.info(f"Added {len(df)} rows from {file_path}:{sheet_name}")
+                        
+                except Exception as e:
+                    if logger:
+                        logger.error(f"Error processing {file_path}:{sheet_name}: {e}")
+                    raise e
+        else:
+            
+            try:
+                df = excel_dispatcher(
+                    file_path=file_path,
+                    columns=columns_index,
+                    columns_titles=columns_name,
+                    re_order_columns=True,
+                    logger=logger
+                )
+                df_final = pd.concat([df_final, df], ignore_index=True)
+                
+                if logger:
+                    logger.info(f"Added {len(df)} rows from {file_path}")
+                    
+            except Exception as e:
+                if logger:
+                    logger.error(f"Error processing {file_path}: {e}")
+                raise e
+    
+    if logger:
+        logger.info(f"Final consolidated DataFrame has {len(df_final)} rows and columns: {df_final.columns.tolist()}")
+    
 
-    except Exception as e:
-        raise RuntimeError(f"Error consolidating data: {e}")
+    return spark.createDataFrame(df_final)

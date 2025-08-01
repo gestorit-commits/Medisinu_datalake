@@ -24,4 +24,6 @@ USER airflow
 
 RUN pip install --no-cache-dir \
     pyspark==3.5.0 \
-    python-dotenv==1.0.0 
+    python-dotenv==1.0.0 \
+    pandas==1.5.3 \
+    openpyxl==3.1.2

@@ -1,99 +1,86 @@
 from datetime import datetime
-import logging 
-
-from src.Core.spark_init import init_spark, SessionType
-from src.File_detector.file_scanner import scan_files
-from src.environment.vars import PGP_EJECUTION_DATA_SOURCE
+import logging
+import os
+from typing import List
 
 from airflow.decorators import dag, task
+from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame as SparkDataFrame
 
+from src.Core.spark_init import init_spark, SessionType
+from src.Configs.Dags_config import EJECUCION_SHEETS, EJECUCION_COLUMN_NAMES
+from src.File_detector.file_scanner import scan_files
+from src.Consolidators.data_consolidator import consolidate_excel_data
+from src.environment.vars import PGP_EJECUTION_DATA_SOURCE
 
 
 def create_spark_session(work_flow_name: str, logger):
-
-    """Helper function to create a Spark session with consistent configuration."""
-
     return init_spark(
         work_flow_name=work_flow_name,
         session_type=SessionType.LOCAL_FILES,
         logger=logger
     )
 
+
 @dag(
     dag_id='Ejecucion_pgp',
-    description = 'Dag to extract informations from excel and insert into a database',
+    description='Extrae y unifica datos de Excel y los inserta en BD',
     schedule_interval=None,
     catchup=False,
     start_date=datetime(2025, 1, 1),
-    tags = ['PGP','database','excel']
+    tags=['PGP', 'excel']
 )
 def ejecucion_pgp_dag():
-    """
-    DAG to extract information from Excel files and insert it into a database.
-    """
     logger = logging.getLogger(__name__)
 
-    logger.info("Starting PGP execution DAG")
+    @task
+    def search_excel_files() -> List[str]:
+        logger.info("Searching for Excel files in %s", PGP_EJECUTION_DATA_SOURCE)
+        files : List[str] = scan_files(PGP_EJECUTION_DATA_SOURCE, "xlsx")
+        if not files:
+            raise FileNotFoundError("No Excel files found in the specified path")
+        logger.info("Found %d files", len(files))
+        return files
 
     @task
-    def search_excel_files():
-        """
-        Task to extract data from Excel files and insert it into a database.
-        """
-        logger.info("Starting mapping to data sources")
-
+    def unified_excel_files(files: List[str]) -> str:
         try:
-            files = scan_files(PGP_EJECUTION_DATA_SOURCE, "xlsx")
-            logger.info(f"Found {len(files)} Excel files in {PGP_EJECUTION_DATA_SOURCE}")
-            
-            if not files:
-                raise FileNotFoundError("No Excel files found in the specified directory")
+            logger.info("Uniting Excel files")
+            spark : SparkSession = create_spark_session("Ejecucion_PGP", logger)
+            consolidated_df : SparkDataFrame = consolidate_excel_data(
+                spark=spark,
+                file_paths=files,
+                columns_name=EJECUCION_COLUMN_NAMES,
+                sheets=EJECUCION_SHEETS,
+                logger=logger
+            )
 
-            for file in files:
-                logger.info(f"Processing file: {file}")
-                # Here you would add the logic to process each file
-                # For example, reading the file and inserting data into the database
+            temp_dir = "/opt/medisinu_etl/data/temp"
+            os.makedirs(temp_dir, exist_ok=True)
+
+            logger.info("Saving consolidated DataFrame to temporary directory: %s", temp_dir)
+            temp_file_path = f"{temp_dir}/ejecucion_consolidated.parquet"
+            consolidated_df.coalesce(1).write.mode("overwrite").parquet(temp_file_path)
+
+
+            logger.info("Consolidated DataFrame created with %d rows", consolidated_df.count())
+
+            return temp_file_path
         except Exception as e:
-            logger.error(f"Error during file scanning: {e}")
-            raise
+            logger.error("Error during Excel file consolidation: %s", e)
+            raise e
+        finally:
+            spark.stop()
 
     @task
-    def get_spark_session():
-        """
-        Task to initialize Spark session and verify connectivity.
-        """
-        logger.info("Initializing Spark Session")
+    def data_transformation(temp_file_path: str) -> str:
+        logger.info("Transforming data from %s", temp_file_path)
 
-        spark = create_spark_session("Ejecucion_PGP_test", logger)
+    files = search_excel_files()
+    parquet_path = unified_excel_files(files)
+    data_transformation = data_transformation(parquet_path)
 
-        logger.info("Spark session initialized succesfully")
+    files >> parquet_path >> data_transformation
 
-        test_df = spark.createDataFrame([(1, "test")], ["id", "value"])
-        count = test_df.count()
-        logger.info(f"Spark test successful - created DataFrame with {count} rows")
-
-        spark.stop()
-        return "Spark session verified successfully"
-
-    @task 
-    def unified_excel_files():
-        """
-        Task to unify Excel files into a single DataFrame.
-        Args: 
-            - files (List[str]): List of file paths to Excel files.
-        Returns:
-            - DataFrame: Unified DataFrame containing data from all Excel files.
-        """
-
-
-
-
-    
-    spark_verification = get_spark_session()
-    search_excel_files_task = search_excel_files()
-
-    search_excel_files_task >> spark_verification
 
 ejecucion_pgp = ejecucion_pgp_dag()
-
-
