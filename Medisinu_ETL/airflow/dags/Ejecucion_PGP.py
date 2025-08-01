@@ -55,11 +55,11 @@ def ejecucion_pgp_dag():
                 logger=logger
             )
 
-            temp_dir = "/opt/medisinu_etl/data/temp"
+            temp_dir : str = "/opt/medisinu_etl/data/temp"
             os.makedirs(temp_dir, exist_ok=True)
 
             logger.info("Saving consolidated DataFrame to temporary directory: %s", temp_dir)
-            temp_file_path = f"{temp_dir}/ejecucion_consolidated.parquet"
+            temp_file_path : str = f"{temp_dir}/ejecucion_consolidated.parquet"
             consolidated_df.coalesce(1).write.mode("overwrite").parquet(temp_file_path)
 
 
@@ -75,6 +75,13 @@ def ejecucion_pgp_dag():
     @task
     def data_transformation(temp_file_path: str) -> str:
         logger.info("Transforming data from %s", temp_file_path)
+        spark : SparkSession = create_spark_session("Ejecucion_PGP", logger)
+        try:
+            df : SparkDataFrame = spark.read.parquet(temp_file_path)
+            logger.info("Data loaded with %d rows", df.count())
+        except Exception as e:
+            logger.error("Error reading Parquet file: %s", e)
+            raise e
 
     files = search_excel_files()
     parquet_path = unified_excel_files(files)
