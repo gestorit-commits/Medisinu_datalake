@@ -13,6 +13,7 @@ from src.Configs.Dags_config import EJECUCION_SHEETS, EJECUCION_COLUMN_NAMES, EJ
 from src.File_detector.file_scanner import scan_files
 from src.Consolidators.data_consolidator import consolidate_excel_data
 from src.environment.vars import PGP_EJECUTION_DATA_SOURCE
+from src.Utils.db_utils import coordinator
 from src.Transformations.Utils.General_Transformations import assign_values_in_base_dict, extract_month_and_year
 
 
@@ -112,15 +113,51 @@ def ejecucion_pgp_dag():
 
             df.coalesce(1).write.mode("overwrite").parquet(temp_file_path)
 
+            return temp_file_path
+
         except Exception as e:
             logger.error("Error reading Parquet file: %s", e)
             raise e
+        
+    @task
+    def coordinator_middleware(path:str) -> dict:
+        """
+        Middleware to coordinate the excecution of tasks and handle exceptions.
+        """
+        spark : SparkSession = create_spark_session("Ejecucion_PGP_Coordinator", logger)
+        try:
+            df : SparkDataFrame = spark.read.parquet(path)
+            execution_config = coordinator(
+                df = df,
+                task_type="io_bound",
+                logger=logger
+            )
+            logger.info("Coordinator function executed successfully")
+
+            for key, value in execution_config.items():
+                logger.info(f"{key}: {value}")
+
+        except Exception as e:
+            logger.error(f"Error in coordinator middleware: {e}")
+            raise e
+        finally:
+            spark.stop()
+
+        
+
+
+    @task
+    def insert_data_to_database(temp_file_path: str):
+        pass
+
 
     files = search_excel_files()
     parquet_path = unified_excel_files(files)
-    data_transformation = data_transformation(parquet_path)
+    data_transformation_path = data_transformation(parquet_path)
+    coorrdinator_function = coordinator_middleware(data_transformation_path)
+    insert_data = insert_data_to_database(data_transformation_path)
 
-    files >> parquet_path >> data_transformation
+    files >> parquet_path >> data_transformation_path >> coorrdinator_function >> insert_data
 
 
 ejecucion_pgp = ejecucion_pgp_dag()
