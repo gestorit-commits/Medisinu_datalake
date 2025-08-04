@@ -6,12 +6,14 @@ from typing import List
 from airflow.decorators import dag, task
 from pyspark.sql import SparkSession
 from pyspark.sql import DataFrame as SparkDataFrame
+from pyspark.sql.functions import count
 
 from src.Core.spark_init import init_spark, SessionType
-from src.Configs.Dags_config import EJECUCION_SHEETS, EJECUCION_COLUMN_NAMES
+from src.Configs.Dags_config import EJECUCION_SHEETS, EJECUCION_COLUMN_NAMES, EJECUCION_MAP_COLUMN_EVENT
 from src.File_detector.file_scanner import scan_files
 from src.Consolidators.data_consolidator import consolidate_excel_data
 from src.environment.vars import PGP_EJECUTION_DATA_SOURCE
+from src.Transformations.Utils.General_Transformations import assign_values_in_base_dict, extract_month_and_year
 
 
 def create_spark_session(work_flow_name: str, logger):
@@ -52,7 +54,9 @@ def ejecucion_pgp_dag():
                 file_paths=files,
                 columns_name=EJECUCION_COLUMN_NAMES,
                 sheets=EJECUCION_SHEETS,
-                logger=logger
+                logger=logger,
+                include_file_origin=True,
+                origin_column_name='EVENTO',
             )
 
             temp_dir : str = "/opt/medisinu_etl/data/temp"
@@ -79,6 +83,35 @@ def ejecucion_pgp_dag():
         try:
             df : SparkDataFrame = spark.read.parquet(temp_file_path)
             logger.info("Data loaded with %d rows", df.count())
+
+            df = assign_values_in_base_dict(
+                df = df,
+                base_dict = EJECUCION_MAP_COLUMN_EVENT,
+                column_name = 'EVENTO',
+                logger = logger
+            )
+
+            
+
+            temp_dir : str = "/opt/medisinu_etl/data/temp"
+            os.makedirs(temp_dir, exist_ok=True) if not os.path.exists(temp_dir) else None
+            temp_file_path = f"{temp_dir}/ejecucion_transformed.parquet"
+            logger.info("Saving transformed DataFrame to %s", temp_file_path)
+
+            df = extract_month_and_year(
+                df = df,
+                date_column= 'FECHA',
+                month_column= 'MES',
+                year_column= 'ANIO',
+                logger=logger
+            )
+
+            df = df.groupBy(["MES", "CUP", "ANIO", "EVENTO"]).agg(count("*").alias("total"))
+
+
+
+            df.coalesce(1).write.mode("overwrite").parquet(temp_file_path)
+
         except Exception as e:
             logger.error("Error reading Parquet file: %s", e)
             raise e

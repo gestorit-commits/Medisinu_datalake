@@ -1,5 +1,7 @@
-from typing import List, Dict, Optional
 from logging import Logger
+import os
+from typing import List, Dict, Optional
+
 
 from pyspark.sql import DataFrame as SparkDataFrame
 from pandas import DataFrame as PandasDataFrame
@@ -14,7 +16,9 @@ def consolidate_excel_data(
     columns_name: List[str],
     columns_index: Optional[List[int]] = None,
     sheets: Optional[Dict[str, List[int]]] = None,
-    logger: Optional[Logger] = None
+    logger: Optional[Logger] = None,
+    include_file_origin: bool = False,
+    origin_column_name: str = 'Default_Column'
 ) -> SparkDataFrame:
     """
     Consolidates data from multiple Excel files into a single DataFrame.
@@ -50,7 +54,8 @@ def consolidate_excel_data(
                         re_order_columns=True,      
                         logger=logger
                     )
-                    
+                    if include_file_origin:
+                        df[origin_column_name] = os.path.basename(file_path)
 
                     df_final = pd.concat([df_final, df], ignore_index=True)
                     

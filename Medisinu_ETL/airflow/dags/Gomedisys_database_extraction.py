@@ -93,7 +93,7 @@ def gomedisys_database_extractor():
         try:
 
             all_table_names : List[str] = collect_table_names_simple(spark, logger)
-            table_names : List[str] = all_table_names[:2]
+            table_names : List[str] = all_table_names
             logger.info(f"Found {len(table_names)} tables: {table_names[:5]}{'...' if len(table_names) > 5 else ''}")
             
             logger.info("Data extraction completed")
@@ -121,7 +121,7 @@ def gomedisys_database_extractor():
         spark.conf.set(f"fs.azure.account.key.{ACCOUNT}.blob.core.windows.net", KEY)
         
         url : str = get_blob_url()
-        test_connection_to_blob(spark,url,logger)
+        #test_connection_to_blob(spark,url,logger)
 
         max_workers : int = calculate_workers(task_type="io_bound")
         logger.info(f"Using {max_workers} workers for {len(table_names)} tables")
