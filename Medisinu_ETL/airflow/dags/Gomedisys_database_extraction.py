@@ -21,7 +21,7 @@ from src.Core.spark_init import init_spark, SessionType
 from src.Extractor.db_extractors import collect_table_names_simple
 from src.environment.vars import ensure_environment,get_blob_url, GOM_PROPERTIES
 from src.Utils.db_utils import calculate_workers
-from src.Utils.microsoft_utils import insert_database_into_blob, test_connection_to_blob
+from src.Utils.microsoft_utils import insert_database_into_blob
 
 def create_spark_session(work_flow_name: str, logger):
     """

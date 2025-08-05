@@ -79,6 +79,8 @@ DB_DRIVER = os.getenv("GOM_DRIVER")
 DB_PORT = os.getenv("GOM_PORT", "1433")
 DB_DATABASE = os.getenv("GOM_DATABASE")  
 
+EJECUCION_PGP_TABLE = os.getenv("EJECUCION_TABLE")
+
 
 
 # Gomedisys JDBC Properties
@@ -142,3 +144,22 @@ def ensure_environment():
         raise EnvironmentError(f"Environment variables ACCOUNT and KEY must be set. PATH: {env_path}")
     else:
         return ACCOUNT, KEY, GOM_URL
+    
+def med_environment():
+    """
+    Returns the database connection parameters for Medisinu ETL.
+    
+    Returns:
+        tuple: HOST, USER, PASSWORD, DATABASE, DRIVER
+    """
+    DB_HOST = os.getenv("MED_HOST")
+    DB_USER = os.getenv("MED_USER")
+    DB_PASSWORD = os.getenv("MED_PASSWORD")
+    DB_DATABASE = os.getenv("MED_DATABASE")
+    DB_DRIVER = os.getenv("MED_DRIVER")
+    MED_ODBC_DRIVER = os.getenv("MED_ODBC_DRIVER")
+
+    if not all([DB_HOST, DB_USER, DB_PASSWORD, DB_DATABASE, DB_DRIVER,MED_ODBC_DRIVER]):
+        raise EnvironmentError("Database environment variables are not set correctly")
+    
+    return DB_HOST, DB_USER, DB_PASSWORD, DB_DATABASE, DB_DRIVER,MED_ODBC_DRIVER
