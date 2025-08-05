@@ -294,7 +294,7 @@ class SparkNativeExecutor:
 
         for result in failed_partitions:
             if result.get('error_message'):
-                error_mesage.append(result['error_messageAS'])
+                error_mesage.append(result['error_message'])
             if result.get('partition_id') is not None:
                 failed_partitions_ids.append(result['partition_id'])
 
@@ -411,11 +411,6 @@ class SparkNativeExecutor:
             print(f"  Error Threshold: {result.metadata.get('error_threshold', 0):.1%}")
         
         print("="*70 + "\n")    
-
-def example_row_counter(partition_data, **kwargs):
-    """Ejemplo: Contar filas en cada partición."""
-    return len(partition_data)
-
 
 
 
