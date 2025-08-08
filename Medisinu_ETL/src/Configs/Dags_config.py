@@ -28,3 +28,67 @@ MAP_MONTHS = {
     11: 'NOVIEMBRE',
     12: 'DICIEMBRE'
 }
+
+INSTRUMENTO_COLS = [
+    'Tipo',
+    'Documento',
+    'Paciente',
+    'Atendido',
+    'Profesional',
+    'Observación de cancelación',
+    'No. Autorización',
+    'Fecha cita',
+    'Tipo Cita',
+    'Tiempo de cita',
+    'Examen',
+    'Consultorio',
+    'ID',
+    'Estado',
+    'Sede',
+    'Entidad',
+    'Contrato',
+    'Plan',
+    'Regimen',
+    'Edad',
+    'Género',
+    'Teléfono',
+    'Email',
+    'Fecha Asignación',
+    'Usuario Asignación',
+    'Usuario Creación',
+    'Ingreso',
+    'Estado de ingreso',
+    'Observaciones'
+]
+
+INSTRUMENTO_INDEX_COLS = [
+    1,    # B: Tipo
+    2,    # C: Documento (CDE merged)
+    5,    # F: Paciente (FGHIJK merged)
+    11,   # L: Atendido (LM merged)
+    13,   # N: Profesional
+    14,   # O: Observación
+    15,   # P: No. Autorización
+    16,   # Q: Fecha cita
+    17,   # R: Tipo Cita
+    18,   # S: Tiempo de cita
+    19,   # T: Examen
+    20,   # U: Consultorio
+    21,   # V: ID
+    22,   # W: Estado
+    23,   # X: Sede
+    24,   # Y: Entidad
+    25,   # Z: Contrato
+    26,   # AA: Plan
+    27,   # AB: Regimen
+    28,   # AC: Edad
+    29,   # AD: Género
+    30,   # AE: Teléfono
+    31,   # AF: Email
+    32,   # AG: Fecha Asignación
+    33,   # AH: Usuario Asignación
+    34,   # AI: Usuario Creación
+    35,   # AJ: Ingreso
+    36,   # AK: Estado de ingreso
+    37,   # AL: Observaciones
+]

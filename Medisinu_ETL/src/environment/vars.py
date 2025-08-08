@@ -93,6 +93,7 @@ GOM_PROPERTIES = {
 
 # Ejecucion_PGP_DataSource
 PGP_EJECUTION_DATA_SOURCE = Path("/opt/medisinu_etl/data/excels/Ejecucion")
+PGP_INSTRUMENTO_DATA_SOURCE = [Path("/opt/medisinu_etl/data/excels/Instrumento/Cordoba"),Path("/opt/medisinu_etl/data/excels/Instrumento/Sucre")]
 def get_jdbc_url(database_name=None):
     """
     Builds the JDBC URL for SQL Server.

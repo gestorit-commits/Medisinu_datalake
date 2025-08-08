@@ -276,7 +276,7 @@ def ejecucion_pgp_dag():
                 target_table='ejecucion_pgp_data'
             )
             
-            # Log detallado del resultado
+            
             logger.info("=== Detailed Execution Summary ===")
             logger.info(f"   Status: {execution_result.status.value}")
             logger.info(f"   Processed Rows: {execution_result.processed_rows:,}")
@@ -284,12 +284,12 @@ def ejecucion_pgp_dag():
             logger.info(f"   Failed Partitions: {len(execution_result.failed_partitions)}")
             logger.info(f"   Error Messages: {execution_result.error_message}")
             
-            # Verificar si realmente se insertó
+            
             if execution_result.processed_rows == 0:
                 logger.error("ALERT: SparkNativeExecutor processed 0 rows!")
                 logger.error("This suggests the partition function never received data")
                 
-                # Fallback - inserción directa sin SparkNativeExecutor
+                
                 logger.info("Attempting direct insertion as fallback...")
                 
                 data_list = df.collect()
