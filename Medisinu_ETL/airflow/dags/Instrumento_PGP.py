@@ -8,7 +8,7 @@ from pyspark.sql import DataFrame as SparkDataFrame
 from pyspark.sql import functions as F
 
 from src.Core.spark_context import spark_session_manager
-from src.Configs.Dictionaries import INSTRUMENTO_COLS, INSTRUMENTO_INDEX_COLS, CONTRACT_DICTIONARY
+from src.Configs.Dictionaries import INSTRUMENTO_COLS, INSTRUMENTO_INDEX_COLS, CONTRACT_DICTIONARY, IMAGENEOLOGIA_SERVICES
 from src.Consolidators.data_consolidator import consolidate_excel_data
 from src.environment.vars import PGP_INSTRUMENTO_DATA_SOURCE
 from src.File_detector.file_scanner import scan_files
@@ -114,8 +114,30 @@ def instrumento_pgp_dag():
             try:
                 df = spark.read.parquet(temp_file_path)
                 logger.info(f"Data extracted from parquet successfully, rows {df.count()}")
-                
-                # ... tus transformaciones previas ...
+
+                logger.info("-----------TRANSFORMATIONS--------------")
+
+                logger.info(f"Adding ESTADO CITA 1 to dataframe")
+
+                # Crear la columna estado cita 1 con el valor de agendado
+                df = df.withColumn("ESTADO CITA 1",F.lit("AGENDADO"))
+
+                logger.info(f"Adding ESTADO CITA 2 to dataframe")
+                # Crear la columna estado cita 2 en base a la columna de Atendido
+                df = df.withColumn("ESTADO CITA 2",
+                F.when(F.col("Atendido").isNull(), F.lit("Inasistente"))
+                .when(F.isnan(F.col("Atendido")), F.lit("Inasistente"))  
+                .otherwise(F.lit("Asistente"))
+                )
+
+                logger.info(f"Formating dates to dd-MM-yyyy HH:mm:ss")
+                # Poner como timestamp y 24 horas las fechas
+                df = date_transformations(
+                    df = df,
+                    date_columns = ['Fecha cita', 'Fecha Asignación', 'Atendido']
+                )
+
+                logger.info(f"Adding NOMBRE CONTRATO to dataframe")
                 df = assign_values_dictionary_based(
                     df=df,
                     new_column="NOMBRE CONTRATO",
@@ -125,7 +147,7 @@ def instrumento_pgp_dag():
                 )
 
                 logger.info("Saving transformed data")
-                # ← MOVER el write DENTRO del with-block antes de cerrar Spark
+
                 df.coalesce(1) \
                 .write \
                 .mode("overwrite") \
@@ -142,14 +164,14 @@ def instrumento_pgp_dag():
     def insertion_to_db(transformed_file_path : str):
         pass
 
-    excel_files = extract_excel_paths()
-    unify_file = unified_excel_files(excel_files)
+    #excel_files = extract_excel_paths()
+    #unify_file = unified_excel_files(excel_files)
     transformed_data = data_transformations(temp_file_path="/opt/medisinu_etl/data/temp/Unified_Instrumento_PGP.parquet")
     #database_insertion = insertion_to_db(transformed_file_path="")
 
 
-
-    excel_files >> unify_file>> transformed_data
+    transformed_data
+    #excel_files >> unify_file>> transformed_data
     #  >> database_insertion
 
 

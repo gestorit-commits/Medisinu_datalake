@@ -1,6 +1,6 @@
 from logging import Logger
 from typing import Dict, List, Optional
-from itertools import chain
+from functools import reduce
 
 from pyspark.sql import DataFrame as SparkDataFrame
 from pyspark.sql import functions as F
@@ -159,5 +159,25 @@ def assign_values_dictionary_based(
     if logger:
         logger.info("Final distribution for column '%s':" % new_column)
         df.groupBy(new_column).count().show(truncate=False)
+
+    return df
+
+
+def partial_assignation(
+        df:SparkDataFrame,
+        new_column:str,
+        col_compare:str,
+        Partial_List:List[str],
+        logger:Optional[Logger]
+):
+    condition = reduce(
+        lambda acc, x: acc | F.col(col_compare).contains(x),
+        Partial_List,
+        F.lit(True)
+    )
+    df = df.withColumn(
+        new_column,
+        F.when(condition, F.lit("Imageneología"))
+    )
 
     return df
