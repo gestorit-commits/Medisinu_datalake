@@ -1,12 +1,13 @@
 from logging import Logger
 from typing import Dict, List, Optional
+from itertools import chain
 
 from pyspark.sql import DataFrame as SparkDataFrame
-from pyspark.sql.functions import udf,month,year,date_format,to_timestamp,col
+from pyspark.sql import functions as F
 from pyspark.sql.types import StringType
 
-from Medisinu_ETL.src.Configs.Dictionaries import MAP_MONTHS
-
+from src.Configs.Dictionaries import MAP_MONTHS
+  
 def assign_values_in_base_dict(
     df: SparkDataFrame,
     base_dict: Dict[any, any],
@@ -38,7 +39,7 @@ def assign_values_in_base_dict(
 
     return df
 
-@udf(returnType=StringType())
+@F.udf(returnType=StringType())
 def extract_month(month_number: int) -> str:
     """
     Assign a month name based on the month number.
@@ -49,7 +50,7 @@ def extract_month(month_number: int) -> str:
     """
     return MAP_MONTHS.get(month_number, 'UNKNOWN')
 
-@udf(returnType=StringType())
+@F.udf(returnType=StringType())
 def extract_year(year: int) -> str:
     """
     Extracts the year from a date string.
@@ -85,12 +86,12 @@ def extract_month_and_year(
     if month_column:
         if logger:
             logger.info(f"Extracting month from column '{date_column}' and storing in '{month_column}'")
-        df = df.withColumn(month_column, extract_month(month(df[date_column])))
+        df = df.withColumn(month_column, extract_month(F.month(df[date_column])))
     
     if year_column:
         if logger:
             logger.info(f"Extracting year from column '{date_column}' and storing in '{year_column}'")
-        df = df.withColumn(year_column, extract_year(year(df[date_column])))
+        df = df.withColumn(year_column, extract_year(F.year(df[date_column])))
 
     return df
 
@@ -118,8 +119,8 @@ def date_transformations(
     for req_col in date_columns:
         df = df.withColumn(
             req_col,
-            date_format(
-                to_timestamp(col(req_col), format),
+            F.date_format(
+                F.to_timestamp(F.col(req_col), format),
                 "dd-MM-yyyy HH:mm:ss"
             )
         )
@@ -127,5 +128,36 @@ def date_transformations(
     return df
 
 
+def assign_values_dictionary_based(
+    df: SparkDataFrame,
+    new_column: str,
+    col_compare: str,
+    Dictionary: Dict[str, str],
+    logger: Optional[Logger] = None
+) -> SparkDataFrame:
+
+    if col_compare not in df.columns:
+        raise ValueError(f"Column '{col_compare}' does not exist in the DataFrame.")
+
+    if logger:
+        logger.info(f"Starting dictionary assignment on '{col_compare}' -> '{new_column}'")
 
     
+    case_expr = None
+    for key, value in Dictionary.items():
+        condition = F.col(col_compare) == F.lit(key)
+        if case_expr is None:
+            case_expr = F.when(condition, F.lit(value))
+        else:
+            case_expr = case_expr.when(condition, F.lit(value))
+
+    
+    case_expr = case_expr.otherwise(F.lit("OTRO"))
+
+    df = df.withColumn(new_column, case_expr)
+
+    if logger:
+        logger.info("Final distribution for column '%s':" % new_column)
+        df.groupBy(new_column).count().show(truncate=False)
+
+    return df

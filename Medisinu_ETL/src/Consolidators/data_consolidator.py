@@ -23,7 +23,7 @@ def process_single_file(file_path: str, columns_index: Optional[List[int]],
             logger=logger,
             ignore_rows=ignore_rows
         )
-        # Esta parte es para una transformación que se realiza despues en Ejecucion_PGP
+        
         if include_file_origin:
             df[origin_column_name] = os.path.basename(file_path)
         

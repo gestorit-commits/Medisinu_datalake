@@ -8,12 +8,12 @@ from pyspark.sql import DataFrame as SparkDataFrame
 from pyspark.sql import functions as F
 
 from src.Core.spark_context import spark_session_manager
-from Medisinu_ETL.src.Configs.Dictionaries import INSTRUMENTO_COLS, INSTRUMENTO_INDEX_COLS
+from src.Configs.Dictionaries import INSTRUMENTO_COLS, INSTRUMENTO_INDEX_COLS, CONTRACT_DICTIONARY
 from src.Consolidators.data_consolidator import consolidate_excel_data
 from src.environment.vars import PGP_INSTRUMENTO_DATA_SOURCE
 from src.File_detector.file_scanner import scan_files
 from src.Core.spark_init import SessionType
-from src.Transformations.Utils.General_Transformations import date_transformations 
+from src.Transformations.Utils.General_Transformations import date_transformations,assign_values_dictionary_based
 
 
 @dag(
@@ -40,8 +40,8 @@ def instrumento_pgp_dag():
         """
 
         logger.info("Searching for PGP files in the path")
+        Excels = []
         for path in PGP_INSTRUMENTO_DATA_SOURCE:
-            Excels = []
             if not path.exists():
                 logger.error(f"Path {path} does not exist")
                 raise FileNotFoundError(f"Path {path} does not exist")
@@ -100,59 +100,57 @@ def instrumento_pgp_dag():
             raise e
 
     @task
-    def data_transformations(temp_file_path : str) -> str:
+    def data_transformations(temp_file_path: str) -> str:
         logger.info("Extracting data from parquet")
-        try:
-            with spark_session_manager(work_flow_name='tranform intrumento',
-                                       session_type=SessionType.LOCAL_FILES,logger=logger) as spark:
-                                       
+        temp_dir = "/opt/medisinu_etl/data/temp"
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_transformed_path = f"{temp_dir}/instrumento_transformed.parquet"
+
+        with spark_session_manager(
+            work_flow_name='transform instrumento', 
+            session_type=SessionType.LOCAL_FILES,
+            logger=logger
+        ) as spark:
+            try:
                 df = spark.read.parquet(temp_file_path)
-
                 logger.info(f"Data extracted from parquet successfully, rows {df.count()}")
-
-                logger.info("-----------TRANSFORMATIONS--------------")
-
-                logger.info(f"Adding ESTADO CITA 1 to dataframe")
-
-                # Crear la columna estado cita 1 con el valor de agendado
-                df = df.withColumn("ESTADO CITA 1",F.lit("AGENDADO"))
-
-                logger.info(f"Adding ESTADO CITA 2 to dataframe")
-                # Crear la columna estado cita 2 en base a la columna de Atendido
-                df = df.withColumn("ESTADO CITA 2",
-                F.when(F.col("Atendido").isNull(), F.lit("Inasistente"))
-                .when(F.isnan(F.col("Atendido")), F.lit("Inasistente"))  
-                .otherwise(F.lit("Asistente"))
+                
+                # ... tus transformaciones previas ...
+                df = assign_values_dictionary_based(
+                    df=df,
+                    new_column="NOMBRE CONTRATO",
+                    col_compare="Sede",
+                    Dictionary=CONTRACT_DICTIONARY,
+                    logger=logger
                 )
 
-                logger.info(f"Formating dates to dd-MM-yyyy HH:mm:ss")
-                # Poner como timestamp y 24 horas las fechas
-                df = date_transformations(
-                    df = df,
-                    date_columns = ['Fecha cita', 'Fecha Asignación', 'Atendido']
-                )
+                logger.info("Saving transformed data")
+                # ← MOVER el write DENTRO del with-block antes de cerrar Spark
+                df.coalesce(1) \
+                .write \
+                .mode("overwrite") \
+                .parquet(temp_transformed_path)
 
-                temp_dir = "/opt/medisinu_etl/data/temp"
-                temp_file = f"{temp_dir}/Unified_Instrumento_PGP_Transformation.parquet"
+                logger.info(f"Transformed data saved to {temp_transformed_path}")
+                return temp_transformed_path
 
-                df.coalesce(1).write.mode("overwrite").parquet(temp_file)
-
-        except Exception as e:
-            logger.error(f"Error extracting data from parquet: {e}")
-            raise e
+            except Exception as e:
+                logger.error(f"Error transforming data: {e}")
+                raise e
 
     @task
     def insertion_to_db(transformed_file_path : str):
         pass
 
-    #excel_files = extract_excel_paths()
-    #unify_file = unified_excel_files(excel_files)
+    excel_files = extract_excel_paths()
+    unify_file = unified_excel_files(excel_files)
     transformed_data = data_transformations(temp_file_path="/opt/medisinu_etl/data/temp/Unified_Instrumento_PGP.parquet")
-    database_insertion = insertion_to_db(transformed_file_path="")
+    #database_insertion = insertion_to_db(transformed_file_path="")
 
 
 
-    #excel_files >> unify_file
-    transformed_data >> database_insertion
+    excel_files >> unify_file>> transformed_data
+    #  >> database_insertion
+
 
 instrumento_pgp =  instrumento_pgp_dag()
