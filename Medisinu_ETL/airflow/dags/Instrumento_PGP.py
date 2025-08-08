@@ -5,14 +5,15 @@ from typing import List
 
 from airflow.decorators import dag,task
 from pyspark.sql import DataFrame as SparkDataFrame
+from pyspark.sql import functions as F
 
 from src.Core.spark_context import spark_session_manager
-from src.Configs.Dags_config import INSTRUMENTO_COLS, INSTRUMENTO_INDEX_COLS
+from Medisinu_ETL.src.Configs.Dictionaries import INSTRUMENTO_COLS, INSTRUMENTO_INDEX_COLS
 from src.Consolidators.data_consolidator import consolidate_excel_data
 from src.environment.vars import PGP_INSTRUMENTO_DATA_SOURCE
 from src.File_detector.file_scanner import scan_files
 from src.Core.spark_init import SessionType
-
+from src.Transformations.Utils.General_Transformations import date_transformations 
 
 
 @dag(
@@ -98,10 +99,60 @@ def instrumento_pgp_dag():
             logger.error(traceback.format_exc())
             raise e
 
+    @task
+    def data_transformations(temp_file_path : str) -> str:
+        logger.info("Extracting data from parquet")
+        try:
+            with spark_session_manager(work_flow_name='tranform intrumento',
+                                       session_type=SessionType.LOCAL_FILES,logger=logger) as spark:
+                                       
+                df = spark.read.parquet(temp_file_path)
 
-    excel_files = extract_excel_paths()
-    unify_file = unified_excel_files(excel_files)
+                logger.info(f"Data extracted from parquet successfully, rows {df.count()}")
 
-    excel_files >> unify_file
+                logger.info("-----------TRANSFORMATIONS--------------")
+
+                logger.info(f"Adding ESTADO CITA 1 to dataframe")
+
+                # Crear la columna estado cita 1 con el valor de agendado
+                df = df.withColumn("ESTADO CITA 1",F.lit("AGENDADO"))
+
+                logger.info(f"Adding ESTADO CITA 2 to dataframe")
+                # Crear la columna estado cita 2 en base a la columna de Atendido
+                df = df.withColumn("ESTADO CITA 2",
+                F.when(F.col("Atendido").isNull(), F.lit("Inasistente"))
+                .when(F.isnan(F.col("Atendido")), F.lit("Inasistente"))  
+                .otherwise(F.lit("Asistente"))
+                )
+
+                logger.info(f"Formating dates to dd-MM-yyyy HH:mm:ss")
+                # Poner como timestamp y 24 horas las fechas
+                df = date_transformations(
+                    df = df,
+                    date_columns = ['Fecha cita', 'Fecha Asignación', 'Atendido']
+                )
+
+                temp_dir = "/opt/medisinu_etl/data/temp"
+                temp_file = f"{temp_dir}/Unified_Instrumento_PGP_Transformation.parquet"
+
+                df.coalesce(1).write.mode("overwrite").parquet(temp_file)
+
+        except Exception as e:
+            logger.error(f"Error extracting data from parquet: {e}")
+            raise e
+
+    @task
+    def insertion_to_db(transformed_file_path : str):
+        pass
+
+    #excel_files = extract_excel_paths()
+    #unify_file = unified_excel_files(excel_files)
+    transformed_data = data_transformations(temp_file_path="/opt/medisinu_etl/data/temp/Unified_Instrumento_PGP.parquet")
+    database_insertion = insertion_to_db(transformed_file_path="")
+
+
+
+    #excel_files >> unify_file
+    transformed_data >> database_insertion
 
 instrumento_pgp =  instrumento_pgp_dag()

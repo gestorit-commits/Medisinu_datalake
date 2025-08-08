@@ -9,7 +9,7 @@ from pyspark.sql import DataFrame as SparkDataFrame
 from pyspark.sql.functions import count
 
 from src.Core.spark_init import init_spark, SessionType
-from src.Configs.Dags_config import EJECUCION_SHEETS, EJECUCION_COLUMN_NAMES, EJECUCION_MAP_COLUMN_EVENT
+from Medisinu_ETL.src.Configs.Dictionaries import EJECUCION_SHEETS, EJECUCION_COLUMN_NAMES, EJECUCION_MAP_COLUMN_EVENT
 from src.File_detector.file_scanner import scan_files
 from src.Consolidators.data_consolidator import consolidate_excel_data
 from src.environment.vars import PGP_EJECUTION_DATA_SOURCE, med_environment, EJECUCION_PGP_TABLE

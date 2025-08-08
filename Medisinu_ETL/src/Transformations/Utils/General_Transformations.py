@@ -1,11 +1,11 @@
 from logging import Logger
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from pyspark.sql import DataFrame as SparkDataFrame
-from pyspark.sql.functions import udf,month,year
+from pyspark.sql.functions import udf,month,year,date_format,to_timestamp,col
 from pyspark.sql.types import StringType
 
-from src.Configs.Dags_config import MAP_MONTHS
+from Medisinu_ETL.src.Configs.Dictionaries import MAP_MONTHS
 
 def assign_values_in_base_dict(
     df: SparkDataFrame,
@@ -94,6 +94,37 @@ def extract_month_and_year(
 
     return df
 
+
+
+def date_transformations(
+    df: SparkDataFrame,
+    date_columns: List[str]
+): 
+    if not isinstance(df, SparkDataFrame):
+        raise TypeError("Input must be a Spark DataFrame.")
+
+    if not date_columns:
+        raise ValueError("No date columns provided.")
+
+    missing_columns = [col for col in date_columns if col not in df.columns]
+    if missing_columns:
+        raise ValueError(f"Columns {missing_columns} do not exist in the DataFrame. Available: {df.columns}")
+
+    if len(date_columns) == 0:
+        raise ValueError("No date columns provided.")
+
+    format = "dd/MM/yyyy hh:mm a"
+
+    for req_col in date_columns:
+        df = df.withColumn(
+            req_col,
+            date_format(
+                to_timestamp(col(req_col), format),
+                "dd-MM-yyyy HH:mm:ss"
+            )
+        )
+
+    return df
 
 
 

@@ -92,3 +92,20 @@ INSTRUMENTO_INDEX_COLS = [
     36,   # AK: Estado de ingreso
     37,   # AL: Observaciones
 ]
+
+CONTRACT_DICTIONARY = {
+    [  'SEDE PRIMARIA MONTERIA - MED', 
+        'SEDE CENTRAL DE ESPECIALISTAS -UTC', 
+        'SEDE PRIMARIA MONTERIA - UTC', 
+        'SEDE PLANETA RICA - UTC'
+    ] : 'MONTERIA' ,
+    [
+        'SEDE SINCELEJO - UTS', 
+        'SEDE SINCELEJO - UTC'
+    ] : 'SINCELEJO',
+    [
+        'SEDE LORICA - UTC', 
+        'SEDE CERETÉ - UTC', 
+        'SEDE CERETE - MED'
+    ] : 'LORICA-CERETE'
+}
