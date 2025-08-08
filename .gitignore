@@ -24,6 +24,9 @@ __pycache__/
 # Archivos de bases de datos temporales
 *.sqlite3
 
+#carpetas para archivos
+temp/
+
 
 
 # Paquetes comprimidos
