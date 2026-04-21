@@ -1,0 +1,8 @@
+# logs
+airflow/logs/
+
+# outputs
+data/output/
+
+# vscode
+*.code-workspace
